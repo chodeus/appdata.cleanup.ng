@@ -1,5 +1,5 @@
 # Caller that test-builds a pull request each time the test-build label is added; a newer press replaces a waiting one.
-# Needs "PR publish" and "PR cleanup". Mechanics: .github/workflows/unraid-plugin-pr-build.yml.
+# Needs that repo label, "PR publish" and "PR cleanup". Mechanics: .github/workflows/unraid-plugin-pr-build.yml.
 
 name: PR build
 # PR publish reads the pull request from this name
