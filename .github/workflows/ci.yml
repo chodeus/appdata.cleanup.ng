@@ -38,7 +38,7 @@ jobs:
       # It creates folders under /mnt, so only inside this throwaway container.
       # Docker's official images from its AWS copy: Docker Hub locks out GitHub's shared runners at times
       - name: A delete reaches nothing outside the folder
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:9bc69093cdff73d2dcf12bc34f4c308b8496a27dc3e6a4d0c332877289c6bf13
+        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
         with:
           entrypoint: php
           args: .github/scripts/delete-scope.test.php
@@ -52,7 +52,7 @@ jobs:
           tar --warning=no-unknown-keyword -xJf "$RUNNER_TEMP/ca.txz" -C .ca-reader ./usr/local/emhttp/plugins/community.applications/include/helpers.php
 
       - name: Stale templates and folder sizes
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:9bc69093cdff73d2dcf12bc34f4c308b8496a27dc3e6a4d0c332877289c6bf13
+        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
         env:
           ACNG_TEST_CA_HELPERS: .ca-reader/usr/local/emhttp/plugins/community.applications/include/helpers.php
         with:
@@ -64,7 +64,7 @@ jobs:
 
       # It writes /boot/config and /mnt/user/appdata, so only inside this throwaway container.
       - name: Compose protection and the ignore list
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:9bc69093cdff73d2dcf12bc34f4c308b8496a27dc3e6a4d0c332877289c6bf13
+        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
         with:
           entrypoint: php
           args: .github/scripts/compose-protection.test.php
@@ -78,7 +78,7 @@ jobs:
 
       # It writes /boot/config and /mnt/user/appdata, so only inside this throwaway container.
       - name: Docker compose reads the stacks
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:9bc69093cdff73d2dcf12bc34f4c308b8496a27dc3e6a4d0c332877289c6bf13
+        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
         env:
           ACNG_TEST_COMPOSE: .compose-bin/docker-compose
         with:
