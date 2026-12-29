@@ -29,6 +29,7 @@ permissions:
 concurrency:
   group: plg-release
   cancel-in-progress: false
+  queue: max # the default keeps one pending run, so a push could drop a waiting manual run
 
 jobs:
   release:
@@ -36,7 +37,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: chodeus/chodeus-ops/.github/workflows/unraid-plugin-release.yml@c615a871ba4dfa791eac921b5b8e45652459b20b # main
+    uses: chodeus/chodeus-ops/.github/workflows/unraid-plugin-release.yml@2d6b12ee51cf9f7e0dc45f551e127fae4eb60662 # main
     with:
       plg_file: plugins/appdata.cleanup.ng.plg
       stable_branch: main
