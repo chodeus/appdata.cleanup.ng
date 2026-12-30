@@ -1,11 +1,11 @@
 name: Release
 
-# Pushes touching plugin files refresh the "chore(main): release" PR; merging it cuts the release.
+# Pushes touching plugin files on main/beta refresh that channel's release PR; merging it cuts the release.
 # Needs the RELEASE_TOKEN secret. Mechanics: chodeus-ops unraid-plugin-release.yml.
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
     paths:
       - 'source/**'
       - 'pkg_build.sh'
@@ -29,7 +29,7 @@ permissions:
 concurrency:
   group: plg-release
   cancel-in-progress: false
-  queue: max # the default keeps one pending run, so a push could drop a waiting manual run
+  queue: max # the default keeps one pending run, so a beta run could drop a waiting stable release
 
 jobs:
   release:
@@ -41,6 +41,7 @@ jobs:
     with:
       plg_file: plugins/appdata.cleanup.ng.plg
       stable_branch: main
+      beta_branch: beta
       mode: ${{ inputs.mode || 'auto' }}
       dry_run: ${{ inputs.dry_run || false }}
     secrets:

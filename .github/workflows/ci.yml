@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
   pull_request:
   workflow_dispatch:
 
@@ -13,6 +13,9 @@ jobs:
   validate:
     name: Lint + build
     runs-on: ubuntu-latest
+    env:
+      # The channel this code is headed for: a pull request onto another one's branch is headed for beta too
+      BRANCH: ${{ (github.base_ref || github.ref_name) == 'main' && 'main' || 'beta' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -97,13 +100,15 @@ jobs:
       # branch, and the md5 in the manifest must match the package actually served for it.
       - name: Verify changelog, manifest and served package agree
         run: |
+          channel=stable
+          [ "$BRANCH" != beta ] || channel=beta
           python3 .ops/scripts/plg_release.py check \
             --changelog CHANGELOG.md --plg plugins/appdata.cleanup.ng.plg \
-            --channel stable --branch "${GITHUB_BASE_REF:-$GITHUB_REF_NAME}" --verify-asset
+            --channel "$channel" --branch "$BRANCH" --verify-asset
 
       - name: Test build
         run: |
-          bash pkg_build.sh --version 0000.00.00 --branch main
+          bash pkg_build.sh --version 0000.00.00 --branch "$BRANCH"
           test -f dist/appdata.cleanup.ng-0000.00.00-x86_64-1.txz
 
   notify-failure:
