@@ -2,7 +2,7 @@
 // Stale templates, folder sizes, the scan's list and what a delete refuses. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -22,6 +22,9 @@ function template($name, $configs) { return "<?xml version=\"1.0\"?>\n<Container
 
 $tpl = "/boot/config/plugins/dockerMan/templates-user";
 $A = "/mnt/user/appdata";
+put("/tmp/acng-bin/zfs", "#!/bin/sh\n");   // no datasets; the real zfs is never asked
+chmod("/tmp/acng-bin/zfs", 0755);
+putenv("PATH=/tmp/acng-bin:" . getenv("PATH"));
 
 // Stale templates: one per template whose container isn't installed, with the appdata folder it would use
 wipe($tpl);

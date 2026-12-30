@@ -274,7 +274,7 @@ function appdataCleanupNgMountsInside($dir,$mountinfo="/proc/self/mountinfo") {
     $fields = explode(" ",$line);
     if ( count($fields) < 5 || $fields[4] === "" ) return null;
     $mp = preg_replace_callback('/\\\\([0-7]{3})/',function($m) { return chr(octdec($m[1])); },$fields[4]);
-    $at = $viaUser ? appdataCleanupNgViewKey($mp) : appdataCleanupNgPhysical($mp);
+    $at = $viaUser ? appdataCleanupNgUser0AsUser(appdataCleanupNgViewKey($mp)) : appdataCleanupNgPhysical($mp);
     if ( strpos($at."/",$d."/") === 0 ) $inside[] = $mp;
   }
   return $inside;
