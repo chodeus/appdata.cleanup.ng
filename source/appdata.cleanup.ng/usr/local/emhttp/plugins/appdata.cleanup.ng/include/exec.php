@@ -215,10 +215,10 @@ case 'getOrphanAppdata':
     echo "<div class='acng-empty'>No orphaned appdata folders found.</div>";
   } else {
     echo "<div class='acng-list'>";
-    # a container or stack that mounts a whole appdata root can reach every folder: say so once, not on every row
+    # a container or stack that mounts a whole appdata root is named once here, not on every row
     $stacks = array_map(function($name) { return $name." (Compose stack)"; },$composeRootBound);
     $rootMounters = array_merge(appdataCleanupNgRootMounters($info),$stacks);
-    if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".htmlspecialchars(implode(", ",$rootMounters),ENT_QUOTES|ENT_SUBSTITUTE)." can reach every appdata folder through a whole-share mount. Check that none of these folders is theirs.</div>";
+    if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".htmlspecialchars(implode(", ",$rootMounters),ENT_QUOTES|ENT_SUBSTITUTE)." can reach appdata folders through a whole-share mount. Check that none of these folders is theirs.</div>";
     # badge (don't hide) a real orphan under a narrower in-use bind mount, so the user is warned it may be live
     $mountedBy = function($hostDir) use ($inUseBy) {
       $by = array();   # container name -> parent-mount set that reaches this folder

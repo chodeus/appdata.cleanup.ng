@@ -131,7 +131,7 @@ function scan($binds, $fsscan = "no") {
   }
   return $list;
 }
-$reach = function($who) { return "\u{26A0} $who can reach every appdata folder through a whole-share mount. Check that none of these folders is theirs."; };
+$reach = function($who) { return "\u{26A0} $who can reach appdata folders through a whole-share mount. Check that none of these folders is theirs."; };
 wipe($tpl); wipe($A);
 put("$tpl/my-deep.xml", template("deep", cfg("Path", "/config", "$A/media/deep")));
 put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$A/old")));

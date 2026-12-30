@@ -69,15 +69,19 @@ function appdataCleanupNgCoveredBy($path,$roots) {
   return false;
 }
 
-# Canonical forms of a path as written and as resolved, so a symlink and its target compare equal. /mnt/user0 is the
-# shares without their pools: a path through it also gets the forms it has through /mnt/user
+# /mnt/user0 is the shares without their pools: the same path through /mnt/user, any other path as it is
+function appdataCleanupNgUser0AsUser($path) {
+  return preg_replace('#^/mnt/user0(?=/|$)#','/mnt/user',(string)$path);
+}
+
+# Canonical forms of a path as written and as resolved, so a symlink and its target compare equal; a path through
+# /mnt/user0 also gets the forms it has through /mnt/user
 function appdataCleanupNgPathViews($path) {
   $views = array();
-  $user0 = '#^/mnt/user0(?=/|$)#';
-  foreach ( array((string)$path, preg_replace($user0,'/mnt/user',appdataCleanupNgPhysical($path))) as $name ) {
+  foreach ( array((string)$path, appdataCleanupNgUser0AsUser(appdataCleanupNgPhysical($path))) as $name ) {
     foreach ( array($name, (string)@realpath($name)) as $p ) {
       $c = appdataCleanupNgCanon($p);
-      foreach ( array($c, preg_replace($user0,'/mnt/user',$c)) as $view ) if ( $view !== "" && $view !== "/" ) $views[$view] = true;
+      foreach ( array($c, appdataCleanupNgUser0AsUser($c)) as $view ) if ( $view !== "" && $view !== "/" ) $views[$view] = true;
     }
   }
   return array_keys($views);
@@ -262,7 +266,7 @@ function appdataCleanupNgFolderCopies($userPath,$mnt="/mnt") {
 # through /mnt/user or /mnt/user0 on any pool or disk too; null when the mount table can't be read or parsed
 function appdataCleanupNgMountsInside($dir,$mountinfo="/proc/self/mountinfo") {
   $lines = @file($mountinfo,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES);
-  $d = preg_replace('#^/mnt/user0(?=/)#','/mnt/user',appdataCleanupNgPhysical($dir));
+  $d = appdataCleanupNgUser0AsUser(appdataCleanupNgPhysical($dir));
   if ( ! $lines || $d === "" ) return null;
   $viaUser = strpos($d,"/mnt/user/") === 0;
   $inside = array();
