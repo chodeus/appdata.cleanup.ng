@@ -612,6 +612,11 @@ function appdataCleanupNgFormatBytes($bytes) {
   return ($i === 0 ? (string)(int)$b : number_format($b,1))." ".$units[$i];
 }
 
+# a path as the page holds it and sends it back, safe in an attribute; a name that isn't UTF-8 wouldn't survive the browser as it is
+function appdataCleanupNgUrlPath($path) {
+  return str_replace("%2F","/",rawurlencode($path));
+}
+
 # one level of the tree under a row: what a delete would remove, so a link that leads out of the row's folder doesn't open.
 # Not Unraid's own listing: for a folder that is gone that shows the server's root or a script error, and it leaves entries out
 function appdataCleanupNgTreeLevel($root,$path) {
@@ -643,7 +648,7 @@ function appdataCleanupNgTreeItem($top,$dir,$name,$path) {
   $at = $dir."/".$name;
   $folder = is_dir($at);
   $target = is_link($at) && ( $folder || is_file($at) ) ? @realpath($at) : false;
-  if ( $target === false || appdataCleanupNgTreeHolds($top,$target) ) return "<a href='#' rel='".$html(rtrim($path,"/")."/".$name).( $folder ? "/" : "" )."'>".$html($name)."</a>";
+  if ( $target === false || appdataCleanupNgTreeHolds($top,$target) ) return "<a href='#' rel='".appdataCleanupNgUrlPath(rtrim($path,"/")."/".$name).( $folder ? "/" : "" )."'>".$html($name)."</a>";
   $stays = $folder ? "the files in ".$html($target)." stay" : $html($target)." stays";
   return "<span class='acng-link'>".$html($name)." <span>(a link: ".$stays.")</span></span>";
 }

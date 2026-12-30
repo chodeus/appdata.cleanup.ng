@@ -211,7 +211,7 @@ foreach ( array($A, "/mnt/cache/appdata") as $view ) {
 put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$A/\"\n");
 $tree = function($dir, $root = null) use ($A) {
   $dom = new DOMDocument();
-  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("root" => $root ?? "$A/tree", "dir" => $dir), array(), "tree.php"));
+  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("root" => rawurlencode($root ?? "$A/tree"), "dir" => rawurlencode($dir)), array(), "tree.php"));
   $items = array();
   foreach ( $dom->getElementsByTagName("li") as $li ) {
     $item = array();
@@ -228,7 +228,7 @@ $links = array("array" => "/mnt/user0/appdata/tree/App2", "Dead.log" => "missing
   "out" => "../../other/<i>", "pool" => "/mnt/tank/appdata/tree/App2", "<u>" => "../treehouse");
 @mkdir("$A/treehouse", 0755);
 foreach ( $links as $link => $target ) symlink($target, "$A/tree/$link");
-$row = function($class, $name) use ($A) { return "class=$class href=# rel=$A/tree/$name " . basename($name); };
+$row = function($class, $name) use ($A) { return "class=$class href=# rel=" . implode("/", array_map("rawurlencode", explode("/", "$A/tree/$name"))) . " " . basename($name); };
 $dir = "directory collapsed";
 $items = $tree("$A/tree");
 $expected = array($row($dir, ".Recycle.Bin/"), "class=$dir <u> (a link: the files in $A/treehouse stay)", $row($dir, "App2/"), $row($dir, "app10/"), $row($dir, "array/"), $row($dir, "in/"),
@@ -240,6 +240,13 @@ foreach ( array("App2", "in", "pool", "array") as $name ) {
   $items = $tree("$A/tree/$name/");
   check("tree: $name opens", $items === array($row("file ext_log", "$name/a.log")), json_encode($items));
 }
+// A name that isn't UTF-8 opens too, from the page's own link to it: the browser can't hold it as it is
+put("$A/tree/App2/caf\xE9/m\xFCsli.txt", "found");
+$item = $tree("$A/tree/App2/")[0];
+$items = $tree(rawurldecode(preg_match('/ rel=(\S+) /', $item, $m) ? $m[1] : ""));
+$reply = post(array("action" => "peekFile", "path" => preg_match('/ rel=(\S+) /', $items[0], $m) ? $m[1] : ""), array());
+check("tree: a folder and a file whose names aren't UTF-8 open", substr($items[0], -12) === " m\u{FFFD}sli.txt" && strpos($reply, "found</pre>") !== false, json_encode($items) . $reply);
+wipe("$A/tree/App2/caf\xE9");
 $gone = array("This folder is gone or can't be read. Reload the page.");
 $notes = array("$A/tree/app10/" => array("This folder is empty"), "$A/tree/missing/" => $gone, "$A/tree/b.YML" => $gone, "$A/tree/out/" => $gone, "$A/treehouse" => $gone,
   "$A/tree/App2/\0" => $gone, "$A/tree/../../other" => $gone, "/mnt/user/other" => $gone, "/" => $gone, "" => $gone);
@@ -259,7 +266,7 @@ $peek = function($name, $body = null) use ($A) {   // each innermost element of 
     touch("$A/tree/$name", gmmktime(8, 5, 0, 1, 2, 2026));
   }
   $dom = new DOMDocument();
-  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("action" => "peekFile", "path" => "$A/tree/$name"), array()));
+  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("action" => "peekFile", "path" => rawurlencode("$A/tree/$name")), array()));
   $parts = array();
   foreach ( (new DOMXPath($dom))->query("//body//*[not(*)]") as $part ) $parts[] = $part->nodeName . ": " . $part->textContent;
   return $parts;

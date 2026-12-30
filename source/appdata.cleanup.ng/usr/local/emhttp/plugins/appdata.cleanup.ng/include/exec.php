@@ -205,7 +205,7 @@ case 'getOrphanAppdata':
          . "<span class='acng-size'>".htmlspecialchars($sizeLabel)."</span>"
          . "</label>"
          # the path a delete acts on: a folder on the cache pool goes through /mnt/user
-         . "<a href='#' class='acng-browse' data-path='".htmlspecialchars(str_replace("/mnt/cache/","/mnt/user/",$volume['HostDir']),ENT_QUOTES)."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
+         . "<a href='#' class='acng-browse' data-path='".appdataCleanupNgUrlPath(str_replace("/mnt/cache/","/mnt/user/",$volume['HostDir']))."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
          . "<span class='acng-ignore' data-path='".$h."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
          . "</div>";
   };
@@ -387,7 +387,7 @@ case "deleteAppdata":
   break;
 
 case "peekFile":
-  $peek = appdataCleanupNgPeek((string)($_POST['path'] ?? ""));
+  $peek = appdataCleanupNgPeek(rawurldecode((string)($_POST['path'] ?? "")));
   if ( $peek === null ) { echo "<div class='acng-peekinfo'>This file can't be shown.</div>"; break; }
   echo "<div class='acng-peekinfo'><span>".str_replace(" - ","</span> - <span>",htmlspecialchars($peek['info']))."</span></div>";   # a narrow screen wraps between the facts, not inside the date
   # ENT_SUBSTITUTE: text cut mid-character or not UTF-8 must not come out blank; the newline after <pre> is one HTML drops
