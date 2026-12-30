@@ -1,6 +1,12 @@
 <?PHP
 # What on this server uses which folders. What can't be read comes back as null, and then nothing may be offered or deleted.
 
+# a refused delete when Docker can't say which folders are in use
+function appdataCleanupNgDockerRefusal($running) {
+  return $running ? appdataCleanupNgExplain("","Docker didn't answer, so the plugin can't tell which folders are in use","Try again in a minute")
+    : appdataCleanupNgExplain("","Docker isn't running, so the plugin can't tell which folders are in use","Start Docker in Settings, Docker, then try again");
+}
+
 # Docker's answer at $url, decoded; null when it gave no whole answer
 function appdataCleanupNgDockerGet($url) {
   if ( ! method_exists("DockerClient","getDockerJSON") ) return null;
@@ -14,7 +20,7 @@ function appdataCleanupNgDockerGet($url) {
   return ( $ok === true && $whole ) ? $answer : null;
 }
 
-# the installed containers, name => host paths mounted into it; null, with $why for the user, when Docker can't say.
+# the installed containers, name => the host side of each of its mounts; null, with $why for the user, when Docker can't say.
 # From Docker's own list: Unraid's leaves out what a container got through --mount
 function appdataCleanupNgContainers(&$why = null) {
   $running = is_dir("/var/lib/docker/tmp");
@@ -26,7 +32,7 @@ function appdataCleanupNgContainers(&$why = null) {
     if ( ! is_array($container['Mounts'] ?? null) ) return null;
     $names = preg_grep('#^/[^/]+$#',(array)($container['Names'] ?? array()));   # --link adds a second name, such as /web/db
     $name = $names ? substr(reset($names),1) : (string)($container['Id'] ?? "");
-    $containers[$name] = appdataCleanupNgAbsolutePaths(array_column($container['Mounts'],"Source"));
+    $containers[$name] = array_column($container['Mounts'],"Source");
   }
   return $containers;
 }
@@ -47,13 +53,13 @@ function appdataCleanupNgVms($serviceOn) {
       preg_match_all('#/mnt/[^,]*#',$value,$options);   # a qemu argument lists its options with commas; a file name may hold one
       $paths = array_merge($paths,array($value),$options[0]);
     }
-    $vms[substr($file,0,-4)] = appdataCleanupNgAbsolutePaths($paths);
+    $vms[substr($file,0,-4)] = $paths;
   }
   return $vms;
 }
 
-# everything that uses folders, each as [name on the page, host paths, what a refusal says, what to do first];
-# null, with $why for the user, when some of it can't be read
+# everything that uses folders: its name on the page, its host paths, and the problem and next step a refusal of one gives
+# (see appdataCleanupNgExplain); null, with $why for the user, when some of it can't be read
 function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $why = appdataCleanupNgDockerRefusal(true);
   $volumes = appdataCleanupNgDockerGet("/volumes");
@@ -64,19 +70,29 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $why = appdataCleanupNgExplain("","The VM service is on but its VMs can't be read, so the plugin can't tell which folders they use","Check Settings, VM Manager, then try again");
   if ( $vms === null ) return null;
   $users = array();
-  foreach ( $containers as $name => $paths ) $users[] = array($name,$paths,"Mapped into an installed container","Remove the container, or change its mapping, first");
+  $add = function($name,$paths,$problem,$next) use (&$users) {
+    $users[] = array("name"=>(string)$name,"paths"=>appdataCleanupNgAbsolutePaths($paths),"problem"=>$problem,"next"=>$next);
+  };
+  foreach ( $containers as $name => $paths ) $add($name,$paths,"Mapped into an installed container","Remove the container, or change its mapping, first");
   foreach ( (array)$volumes['Volumes'] as $volume ) {
     # its folder is where a volume plugin mounts it, or in an option: a bind's "device", or the list in an overlay's "o"
     $options = (array)($volume['Options'] ?? array());
     $paths = array_merge(array($volume['Mountpoint'] ?? ""),array_values($options),preg_split('/[,:=]/',(string)($options['o'] ?? "")));
     $name = $volume['Name'] ?? "";
-    $users[] = array($name." (Docker volume)",appdataCleanupNgAbsolutePaths($paths),"Used by the Docker volume ".$name,"If nothing needs it any more, run docker volume rm ".$name.", then try again");
+    $add($name." (Docker volume)",$paths,"Used by the Docker volume ".$name,"If nothing needs it any more, run docker volume rm ".$name.", then try again");
   }
-  foreach ( $vms as $name => $paths ) $users[] = array($name." (VM)",$paths,"Used by the VM ".$name,"Change the VM so it doesn't use this folder, or remove the VM, then try again");
-  $users[] = array("Docker",appdataCleanupNgAbsolutePaths(array($docker['DOCKER_IMAGE_FILE'] ?? "")),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
+  foreach ( $vms as $name => $paths ) $add($name." (VM)",$paths,"Used by the VM ".$name,"Change the VM so it doesn't use this folder, or remove the VM, then try again");
+  $add("Docker",array($docker['DOCKER_IMAGE_FILE'] ?? ""),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
   $places = array($service['IMAGE_FILE'] ?? "",$service['DOMAINDIR'] ?? "",$service['MEDIADIR'] ?? "");
-  $users[] = array("VM service",appdataCleanupNgAbsolutePaths($places),"The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
+  $add("VM service",$places,"The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
   return $users;
+}
+
+# names of the $users with a path that covers a whole appdata root, so they can reach every folder
+function appdataCleanupNgRootMounters($users) {
+  $names = array();
+  foreach ( $users as $user ) if ( array_filter($user['paths'],"appdataCleanupNgCoversAppdataRoot") ) $names[] = $user['name'];
+  return $names;
 }
 
 # the folders in use, canonical path => its user. A path that holds a whole appdata root (a backup tool's mount of /mnt/user)
@@ -86,7 +102,7 @@ function appdataCleanupNgInUse($users) {
   foreach ( appdataCleanupNgAppdataRoots() as $root ) $roots = array_merge($roots,appdataCleanupNgPathViews($root));
   $inUse = array();
   foreach ( $users as $user ) {
-    foreach ( $user[1] as $path ) foreach ( appdataCleanupNgPathViews($path) as $view ) {
+    foreach ( $user['paths'] as $path ) foreach ( appdataCleanupNgPathViews($path) as $view ) {
       $whole = array_filter($roots,function($root) use ($view) { return appdataCleanupNgPathUnder($root,$view); });
       if ( ! $whole ) $inUse += array($view => $user);
     }

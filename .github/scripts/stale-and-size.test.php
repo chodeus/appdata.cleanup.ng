@@ -332,6 +332,16 @@ $items = $tree(rawurldecode(preg_match('/ rel=(\S+) /', $item, $m) ? $m[1] : "")
 $reply = post(array("action" => "peekFile", "path" => preg_match('/ rel=(\S+) /', $items[0], $m) ? $m[1] : ""), array());
 check("tree: a folder and a file whose names aren't UTF-8 open", substr($items[0], -12) === " m\u{FFFD}sli.txt" && strpos($reply, "found</pre>") !== false, json_encode($items) . $reply);
 wipe("$A/tree/App2/caf\xE9");
+// So does a row's folder, from the row's own browse link: one named that way, and one a template names on the cache pool
+put("$A/caf\xE9 50% 'off'/in a row.txt", "x");
+put("$A/pooled/on the cache pool.txt", "x");
+put("$tpl/my-pooled.xml", template("pooled", cfg("Path", "/config", "/mnt/cache/appdata/pooled")));
+$dom = new DOMDocument();
+@$dom->loadHTML('<?xml encoding="utf-8"?>' . post($scanAll, array()));
+$opened = "";
+foreach ( (new DOMXPath($dom))->query("//a[@class='acng-browse']/@data-path") as $link ) $opened .= post(array("root" => $link->value, "dir" => $link->value), array(), "tree.php");
+foreach ( array("in a row.txt", "on the cache pool.txt") as $file ) check("browse: a row's link opens its folder ($file)", strpos($opened, ">$file</a>") !== false, $opened);
+wipe($tpl); wipe("$A/caf\xE9 50% 'off'"); wipe("$A/pooled");
 $gone = array("This folder is gone or can't be read. Reload the page.");
 $notes = array("$A/tree/app10/" => array("This folder is empty"), "$A/tree/missing/" => $gone, "$A/tree/b.YML" => $gone, "$A/tree/out/" => $gone, "$A/treehouse" => $gone,
   "$A/tree/App2/\0" => $gone, "$A/tree/../../other" => $gone, "/mnt/user/other" => $gone, "/" => $gone, "" => $gone);

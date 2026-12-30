@@ -5,6 +5,7 @@ require __DIR__ . "/throwaway-container.php";
 acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/cache", "/mnt/disk1", "/tmp/acng-cwd", "/var/log/plugins"));
 $helpers = $argv[1] ?? __DIR__ . "/../../source/appdata.cleanup.ng/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php";
 require $helpers;
+require dirname($helpers) . "/inuse.php";
 @mkdir("/var/log/plugins", 0755, true);
 touch("/var/log/plugins/compose.manager.plg");   // Compose Manager installed
 
@@ -235,9 +236,8 @@ check("Compose Manager uninstalled: the stacks it left are ignored", $uncertain 
 
 // The containers whose binds reach every appdata folder: appdata is on the cache pool, and disk1 holds none of it
 foreach ( array($appdata, "/mnt/cache/appdata", "/mnt/disk1/films") as $folder ) @mkdir($folder, 0755, true);
-$mounters = appdataCleanupNgRootMounters(array(
-  array("FileZilla", array("/mnt/user")), array("app", array("/mnt/user/appdata/app")), array("notifiarr", array("/mnt/cache", "/mnt/user")), array("noMounts", array()),
-));
+$users = array("FileZilla" => array("/mnt/user"), "app" => array("/mnt/user/appdata/app"), "notifiarr" => array("/mnt/cache", "/mnt/user"), "noMounts" => array());
+$mounters = appdataCleanupNgRootMounters(array_map(function($name, $paths) { return compact("name", "paths"); }, array_keys($users), $users));
 check("whole-share mounts named once each", $mounters === array("FileZilla", "notifiarr"), json_encode($mounters));
 $covers = array_map("appdataCleanupNgCoversAppdataRoot", array("/", "/mnt", "/mnt/user/", "/mnt/cache", "/mnt/user/appdata", "/mnt/disk1", "/mnt/user/appdata/media"));
 check("a mount of the whole appdata root is told apart from one of a disk without appdata, or inside appdata", $covers === array(true, true, true, true, true, false, false), json_encode($covers));

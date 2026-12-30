@@ -281,7 +281,7 @@ case "deleteAppdata":
     foreach ( $names as $c ) if ( appdataCleanupNgCoveredBy($c,$composeNow) ) $claimed = true;
     $user = appdataCleanupNgUsedBy($names,$inUseNow);
     if ( $claimed ) { $refused[] = appdataCleanupNgExplain($path,"Used by a Compose stack","Remove the stack, or its mapping, in Compose Manager first"); continue; }
-    if ( $user )    { $refused[] = appdataCleanupNgExplain($path,$user[2],$user[3]); continue; }
+    if ( $user )    { $refused[] = appdataCleanupNgExplain($path,$user['problem'],$user['next']); continue; }
     # ZFS dataset: must be destroyed, never rm -rf (which empties a mounted dataset)
     $dataset = appdataCleanupNgResolveZfsDataset($real);
     if ( $dataset !== "" ) {

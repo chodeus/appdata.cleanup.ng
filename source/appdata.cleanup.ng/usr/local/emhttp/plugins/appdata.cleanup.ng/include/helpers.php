@@ -1137,19 +1137,6 @@ function appdataCleanupNgExplain($path,$problem,$next,$details=array()) {
   return implode("\n",array_map("appdataCleanupNgOneLine",$lines));
 }
 
-# a refused delete when Docker can't say which folders are in use
-function appdataCleanupNgDockerRefusal($running) {
-  return $running ? appdataCleanupNgExplain("","Docker didn't answer, so the plugin can't tell which folders are in use","Try again in a minute")
-    : appdataCleanupNgExplain("","Docker isn't running, so the plugin can't tell which folders are in use","Start Docker in Settings, Docker, then try again");
-}
-
-# names of the $users (see appdataCleanupNgFolderUsers) with a path that covers a whole appdata root, so they can reach every folder
-function appdataCleanupNgRootMounters($users) {
-  $names = array();
-  foreach ( $users as $user ) if ( array_filter($user[1],"appdataCleanupNgCoversAppdataRoot") ) $names[] = (string)$user[0];
-  return $names;
-}
-
 # Unraid links each installed plugin's manifest here; uninstalling Compose Manager leaves its stacks on the flash
 function appdataCleanupNgComposeManagerInstalled() {
   return is_file("/var/log/plugins/compose.manager.plg");
