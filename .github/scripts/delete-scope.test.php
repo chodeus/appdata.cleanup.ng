@@ -110,6 +110,7 @@ file_put_contents($table, implode("\n", array(
   "41 36 0:35 / /mnt/cache/appdata/my\\040app/cache rw - zfs cache/appdata/my_app/cache rw",
   "42 36 0:36 / /mnt/cache/appdata/app\\040/db rw - zfs cache/other rw",
   "43 36 0:30 /appdata/media /mnt/cache/appdata/bound rw - zfs cache rw",
+  "44 25 0:37 / /mnt/user0/appdata/nas/share rw - cifs //nas/share rw",
 )) . "\n");
 $mounts = array(
   "a nested dataset"            => array("/mnt/cache/appdata/app", array("/mnt/cache/appdata/app", "/mnt/cache/appdata/app/db")),
@@ -120,6 +121,8 @@ $mounts = array(
   "the pool above it"           => array("/mnt/cache/appdata/other", array()),
   "a name ending in a space"    => array("/mnt/cache/appdata/app ", array("/mnt/cache/appdata/app /db")),
   "through /mnt/user, the pool" => array("/mnt/user/appdata/app", array("/mnt/cache/appdata/app", "/mnt/cache/appdata/app/db")),
+  "through /mnt/user0, the disk" => array("/mnt/user0/appdata/arr", array("/mnt/disk1/appdata/arr/media")),
+  "a mount made through /mnt/user0" => array("/mnt/user0/appdata/nas", array("/mnt/user0/appdata/nas/share")),
   "a pool path, not the disk"   => array("/mnt/cache/appdata/arr", array()),
 );
 foreach ( $mounts as $name => $case ) {

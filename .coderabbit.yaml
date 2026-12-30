@@ -12,7 +12,9 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
-  # main is the default (and only) branch — always auto-reviewed; no base_branches needed.
+    # the default branch is always reviewed; base_branches are regex, so beta is anchored
+    base_branches:
+      - "^beta$"
   path_filters:
     - "!screenshot/**"   # PNG screenshots
     - "!**/*.txz"        # plugin packages
