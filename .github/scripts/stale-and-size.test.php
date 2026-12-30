@@ -22,8 +22,11 @@ function template($name, $configs) { return "<?xml version=\"1.0\"?>\n<Container
 
 $tpl = "/boot/config/plugins/dockerMan/templates-user";
 $A = "/mnt/user/appdata";
-put("/tmp/acng-bin/zfs", "#!/bin/sh\n");   // no datasets; the real zfs is never asked
-chmod("/tmp/acng-bin/zfs", 0755);
+// no datasets and no compose CLI: the real commands are never asked
+foreach ( array("zfs" => 0, "docker" => 1, "docker-compose" => 1) as $command => $exit ) {
+  put("/tmp/acng-bin/$command", "#!/bin/sh\nexit $exit\n");
+  chmod("/tmp/acng-bin/$command", 0755);
+}
 putenv("PATH=/tmp/acng-bin:" . getenv("PATH"));
 
 // Stale templates: one per template whose container isn't installed, with the appdata folder it would use
