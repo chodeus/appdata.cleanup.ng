@@ -47,16 +47,6 @@ function findAppdata($volumes) {
   return $path;
 }
 
-# getDockerContainers() returns [] for both "no containers" and a failed list, so probe the
-# list endpoint itself: an empty in-use set is only trustworthy when the request succeeded.
-function appdataCleanupNgContainerListTrustworthy($dc) {
-  # unverifiable means untrusted: an empty list would otherwise look like "no containers"
-  if ( ! is_object($dc) || ! method_exists($dc,"getDockerJSON") ) return false;
-  # the by-ref flag is true on success and an error STRING on failure, so compare strictly
-  $ok = null; $list = @$dc->getDockerJSON("/containers/json?all=1","GET",$ok);
-  return ( $ok === true && is_array($list) );
-}
-
 # One definition of path containment; callers state the direction.
 # true when $inner is $outer itself or sits underneath it.
 function appdataCleanupNgPathUnder($inner,$outer) {
@@ -85,19 +75,6 @@ function appdataCleanupNgPathViews($path) {
     }
   }
   return array_keys($views);
-}
-
-# Canonical host path -> true for every path any container currently mounts, links resolved.
-function appdataCleanupNgInUsePaths($containers) {
-  $inUse = array();
-  foreach ( (array)$containers as $ct ) {
-    if ( empty($ct['Volumes']) || ! is_array($ct['Volumes']) ) continue;
-    foreach ( $ct['Volumes'] as $volume ) {
-      $host = explode(":",(string)$volume);
-      foreach ( appdataCleanupNgPathViews($host[0]) as $c ) $inUse[$c] = true;
-    }
-  }
-  return $inUse;
 }
 
 # one definition of "unsafe for a path": control characters including DEL
@@ -1166,14 +1143,10 @@ function appdataCleanupNgDockerRefusal($running) {
     : appdataCleanupNgExplain("","Docker isn't running, so the plugin can't tell which folders are in use","Start Docker in Settings, Docker, then try again");
 }
 
-# names of the containers with a bind that covers a whole appdata root, so they can reach every folder
-function appdataCleanupNgRootMounters($containers) {
+# names of the $users (see appdataCleanupNgFolderUsers) with a path that covers a whole appdata root, so they can reach every folder
+function appdataCleanupNgRootMounters($users) {
   $names = array();
-  foreach ( (array)$containers as $ct ) {
-    foreach ( (array)($ct['Volumes'] ?? array()) as $volume ) {
-      if ( appdataCleanupNgCoversAppdataRoot(explode(":",(string)$volume)[0]) ) { $names[] = (string)($ct['Name'] ?? ""); break; }
-    }
-  }
+  foreach ( $users as $user ) if ( array_filter($user[1],"appdataCleanupNgCoversAppdataRoot") ) $names[] = (string)$user[0];
   return $names;
 }
 

@@ -236,11 +236,9 @@ check("Compose Manager uninstalled: the stacks it left are ignored", $uncertain 
 // The containers whose binds reach every appdata folder: appdata is on the cache pool, and disk1 holds none of it
 foreach ( array($appdata, "/mnt/cache/appdata", "/mnt/disk1/films") as $folder ) @mkdir($folder, 0755, true);
 $mounters = appdataCleanupNgRootMounters(array(
-  array("Name" => "FileZilla", "Volumes" => array("/mnt/user:/data:rw")), array("Name" => "app", "Volumes" => array("/mnt/user/appdata/app:/config:rw")),
-  array("Name" => "notifiarr", "Volumes" => array("/mnt/cache:/cache:ro", "/mnt/user:/user:ro")), array("Name" => "noVolumes"),
+  array("FileZilla", array("/mnt/user")), array("app", array("/mnt/user/appdata/app")), array("notifiarr", array("/mnt/cache", "/mnt/user")), array("noMounts", array()),
 ));
 check("whole-share mounts named once each", $mounters === array("FileZilla", "notifiarr"), json_encode($mounters));
-# the page badges a row only for a mount that doesn't cover the whole root
 $covers = array_map("appdataCleanupNgCoversAppdataRoot", array("/", "/mnt", "/mnt/user/", "/mnt/cache", "/mnt/user/appdata", "/mnt/disk1", "/mnt/user/appdata/media"));
 check("a mount of the whole appdata root is told apart from one of a disk without appdata, or inside appdata", $covers === array(true, true, true, true, true, false, false), json_encode($covers));
 

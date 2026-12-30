@@ -2,7 +2,7 @@
 // Stale templates, folder sizes, the scan's list, what a delete refuses, the folder tree and a file's preview. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/etc/libvirt", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -106,25 +106,43 @@ foreach ( array(array("racea", "raceb"), array("raceb", "racea")) as $order ) {
   check("size: two scans at once (" . implode(" then ", $order) . ") both stay cached", $keys === array("$A/racea", "$A/raceb"), json_encode($keys));
 }
 
-// The scan's list, through the real exec.php: only Docker's answer is faked, in the shape Unraid's DockerClient gives it
+// The scan's list, through the real exec.php: only Docker's API is faked, by the line it sends, behind Unraid's own way to ask for it
 $plugins = "/usr/local/emhttp/plugins";
-put("$plugins/dynamix.docker.manager/include/DockerClient.php", '<?php class DockerClient { function getDockerContainers() { return json_decode(getenv("ACNG_CONTAINERS"), true); } }');
+put("$plugins/dynamix.docker.manager/include/DockerClient.php", '<?php class DockerClient {
+  function getDockerJSON($url, $method = "GET", &$code = null, $callback = null) {
+    $line = json_decode(getenv("ACNG_DOCKER"), true)[$url];
+    if ( $line === null ) { echo "Couldn\'t create socket: [2] No such file or directory"; return array(); }
+    $code = strpos($line, "{\"message\"") === 0 ? "Server error" : true;
+    if ( $callback ) $callback($line);
+    return (array)json_decode($line, true);
+  }
+}');
 @mkdir("$plugins/community.applications/include", 0755, true);
 copy($ca, "$plugins/community.applications/include/helpers.php");
 symlink(dirname($helpers, 2), "$plugins/appdata.cleanup.ng");
 @mkdir("/var/lib/docker/tmp", 0755, true);   // Docker running
+require "$plugins/dynamix.docker.manager/include/DockerClient.php";
+require dirname($helpers) . "/inuse.php";
+putenv("ACNG_DOCKER=" . json_encode(array("/x" => '{"message":"page not found"}')));
+check("docker: an error reply is no answer", appdataCleanupNgDockerGet("/x") === null);
+$docker = array();   // a line for Docker to send instead of the usual one, by URL; null when it can't be reached
 // what the page gets back for a post, with these containers installed (name => its one mapping)
 function post($fields, $binds, $script = "exec.php") {
+  global $docker;
   $containers = array();
-  foreach ( $binds as $name => $bind ) $containers[] = array("Name" => $name, "Volumes" => array($bind));
-  $env = array("PATH" => getenv("PATH"), "ACNG_CONTAINERS" => json_encode($containers), "ACNG_POST" => json_encode($fields), "ACNG_SCRIPT" => $script);
+  foreach ( $binds as $name => $bind ) {
+    list($source, $target) = explode(":", $bind);
+    $containers[] = array("Names" => array("/$name"), "Mounts" => array(array("Type" => "bind", "Source" => $source, "Destination" => $target, "Mode" => "", "RW" => true, "Propagation" => "rprivate")));
+  }
+  $answers = $docker + array("/containers/json?all=1" => json_encode($containers), "/volumes" => '{"Volumes":[],"Warnings":null}');
+  $env = array("PATH" => getenv("PATH"), "ACNG_DOCKER" => json_encode($answers), "ACNG_POST" => json_encode($fields), "ACNG_SCRIPT" => $script);
   $code = '$_POST = json_decode(getenv("ACNG_POST"), true); require "/usr/local/emhttp/plugins/appdata.cleanup.ng/include/" . getenv("ACNG_SCRIPT");';
   $child = proc_open(array(PHP_BINARY, "-r", $code), array(1 => array("pipe", "w")), $pipes, null, $env);
   $reply = stream_get_contents($pipes[1]);
   proc_close($child);
   return $reply;
 }
-// the list as the page shows it: each warning line, and each folder with the containers its "in use by mount" badge names
+// the list as the page shows it: each warning line and each folder
 function scan($binds, $fsscan = "no") {
   $dom = new DOMDocument();
   @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("action" => "getOrphanAppdata", "fsscan" => $fsscan), $binds));
@@ -132,8 +150,7 @@ function scan($binds, $fsscan = "no") {
   $list = array();
   foreach ( $page->query("//div[@class='acng-section' or @class='acng-row']") as $item ) {
     $path = $page->query(".//*[@class='acng-path']", $item)->item(0);
-    $badge = array_map(function($n) { return $n->textContent; }, iterator_to_array($page->query(".//*[@class='acng-tipname']", $item), false));
-    $list[] = $path ? $path->textContent . ( $badge ? " <- " . implode(", ", $badge) : "" ) : trim($item->textContent);
+    $list[] = $path ? $path->textContent : trim($item->textContent);
   }
   return $list;
 }
@@ -143,11 +160,11 @@ put("$tpl/my-deep.xml", template("deep", cfg("Path", "/config", "$A/media/deep")
 put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$A/old")));
 foreach ( array("media/deep", "old", "nosaved") as $folder ) @mkdir("$A/$folder", 0755, true);
 $media = array("backup" => "$A/media:/media:ro");
-$rows = array("$A/media/deep <- backup", "$A/old");
+$rows = array("$A/old");
 $list = scan($media);
-check("scan: a badge names the container that mounts a parent folder inside appdata", $list === $rows, json_encode($list));
+check("scan: a folder inside the one an installed container maps is not offered", $list === $rows, json_encode($list));
 $list = scan($media + array("FileZilla" => "/mnt/user:/data"));
-check("scan: a whole-share mount is named once above the rows and in no badge", $list === array_merge(array($reach("FileZilla")), $rows), json_encode($list));
+check("scan: a whole-share mount is named once above the rows", $list === array_merge(array($reach("FileZilla")), $rows), json_encode($list));
 $list = scan($media + array("FileZilla" => "/mnt/user:/data"), "yes");
 $unsaved = array("\u{26A0} No saved template \u{2014} found by filesystem scan. Verify carefully before deleting.", "$A/nosaved");
 check("scan: still once with the filesystem scan on", $list === array_merge(array($reach("FileZilla")), $rows, $unsaved), json_encode($list));
@@ -156,11 +173,11 @@ $array = $media + array("app" => "/mnt/user0/appdata/old:/config");
 put("/mnt/user0/appdata/old/live.db", "x");
 put("$A/old/live.db", "x");
 $list = scan($array, "yes");
-check("scan: a folder a container maps through /mnt/user0 is not offered", $list === array_merge(array($rows[0]), $unsaved), json_encode($list));
+check("scan: a folder a container maps through /mnt/user0 is not offered", $list === $unsaved, json_encode($list));
 symlink("$A/old", "$A/media/link");   // on a pool only: the mover can take a link off the array while its container runs
 $list = scan($media + array("app" => "/mnt/user0/appdata/media/link:/config"), "yes");
 unlink("$A/media/link");
-check("scan: nor one a container reaches through a link the array no longer holds", $list === array_merge(array($rows[0]), $unsaved), json_encode($list));
+check("scan: nor one a container reaches through a link the array no longer holds", $list === $unsaved, json_encode($list));
 $delete = array("action" => "deleteAppdata", "paths" => array("$A/old"));
 $reply = post($delete, $array);
 check("delete: a folder a container maps through /mnt/user0 is refused", is_file("$A/old/live.db") && strpos($reply, "Mapped into an installed container") !== false, $reply);
@@ -193,19 +210,87 @@ foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/dis
 $old = "/mnt/user0/appdata/old";
 put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"/mnt/user0/appdata/\"\n");
 put("$tpl/my-deep.xml", template("deep", cfg("Path", "/config", "/mnt/user0/appdata/media/deep")));
+put("$tpl/my-left.xml", template("left", cfg("Path", "/config", "/mnt/user0/appdata/left")));
 put("$tpl/my-old.xml", template("old", cfg("Path", "/config", $old)));
-@mkdir("/mnt/user0/appdata/media/deep", 0755, true);
+foreach ( array("media/deep", "left") as $folder ) @mkdir("/mnt/user0/appdata/$folder", 0755, true);
 foreach ( array($A, "/mnt/cache/appdata") as $view ) {
   foreach ( array("container" => "Mapped into an installed container", "stack" => "Used by a Compose stack") as $by => $reason ) {
     put("$old/live.db", "x");
     $compose($by === "stack" ? "$view/old:/config" : "/srv/web:/data");
     $binds = array("backup" => "$view/media:/media:ro") + ( $by === "container" ? array("app" => "$view/old:/config") : array() );
     $list = scan($binds);
-    check("scan: with appdata at /mnt/user0, a folder a $by uses through $view is not offered, and a parent mount there is badged", $list === array("/mnt/user0/appdata/media/deep <- backup"), json_encode($list));
+    check("scan: with appdata at /mnt/user0, a folder a $by uses through $view is not offered, nor one inside a container's folder there", $list === array("/mnt/user0/appdata/left"), json_encode($list));
     $reply = post(array("action" => "deleteAppdata", "paths" => array($old)), $binds);
     check("delete: with appdata at /mnt/user0, a folder a $by uses through $view is refused", is_file("$old/live.db") && strpos($reply, $reason) !== false, $reply);
   }
 }
+
+// What else uses folders in appdata: a Docker volume (also one no container has), a VM, Docker's and the VM service's own storage
+wipe($tpl); wipe($A); wipe("/mnt/user0");
+unlink("/var/log/plugins/compose.manager.plg");
+$vms = "/etc/libvirt/qemu";
+$users = array(   // folder => what a delete of it says
+  "media/deep" => "Mapped into an installed container", "vol dev" => "Used by the Docker volume app_config", "plugged" => "Used by the Docker volume by_plugin", "upper" => "Used by the Docker volume layers",
+  "Ann's VM, v2" => "Used by the VM Home Assistant", "shared" => "Used by the VM Home Assistant", "second" => "Used by the VM Home Assistant",
+  "docker" => "Docker keeps its own storage in it", "libvirt" => "The VM service keeps its own storage in it", "domains" => "The VM service keeps its own storage in it", "isos" => "The VM service keeps its own storage in it",
+);
+$domainCfg = function($service) use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$A/domains/\"\nMEDIADIR=\"$A/isos/\"\n"); };
+$domainCfg("enable");
+put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$A/\"\nDOCKER_IMAGE_FILE=\"$A/docker/docker.img\"\n");
+put("$vms/Home Assistant.xml", "<domain type='kvm'>\n  <source file='$A/Ann&apos;s VM, v2/haos.qcow2'/>\n  <source dir='/mnt/user/'/>\n  <qemu:arg value='local,path=$A/shared,tag=x,path=$A/second,ro'/>\n</domain>\n");
+$docker["/volumes"] = json_encode(array("Warnings" => null, "Volumes" => array(
+  array("Name" => "app_config", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/app_config/_data", "Options" => array("device" => "$A/vol dev", "o" => "bind", "type" => "none")),
+  array("Name" => "by_plugin", "Driver" => "local-persist", "Mountpoint" => "$A/plugged", "Options" => null),
+  array("Name" => "layers", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/layers/_data", "Options" => array("device" => "overlay", "o" => "lowerdir=/srv/a:/srv/b,upperdir=$A/upper,workdir=/srv/w", "type" => "overlay")),
+)));
+foreach ( array_merge(array_keys($users), array("left")) as $i => $folder ) {
+  put("$A/$folder/live.db", "x");
+  put("$tpl/my-$i.xml", template("app$i", cfg("Path", "/config", "$A/$folder")));
+}
+$list = scan($media);
+check("scan: of the folders templates name, only the one nothing uses is offered, and a VM that shares all of /mnt/user is named", $list === array($reach("Home Assistant (VM)"), "$A/left"), json_encode($list));
+wipe($tpl);
+$list = scan($media, "yes");
+check("scan: nor does the filesystem scan offer one of them", $list === array($reach("Home Assistant (VM)"), $unsaved[0], "$A/left"), json_encode($list));
+foreach ( $users as $folder => $reason ) {
+  $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/$folder")), $media);
+  check("delete: $folder is refused, saying what uses it", is_file("$A/$folder/live.db") && strpos($reply, $reason) !== false, $reply);
+}
+// Something that decides "in use" can't be read: nothing is offered and nothing is deleted
+$scanAll = array("action" => "getOrphanAppdata", "fsscan" => "yes", "stale" => "yes");
+$refuses = function($what, $page, $answer) use ($A, $scanAll) {
+  $reply = post($scanAll, array());
+  check("$what: the page offers nothing and says why", strpos($reply, $page) !== false && strpos($reply, "checkbox") === false && strpos($reply, "socket") === false, $reply);
+  $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/left")), array());
+  check("$what: a delete is refused", is_file("$A/left/live.db") && strpos($reply, $answer) === 0, $reply);
+};
+put("$tpl/my-db.xml", template("db", ""));
+$answer = "Docker didn't answer, so the plugin can't tell which folders are in use.";
+$bad = array("no socket" => null, "an error" => '{"message":"page not found"}', "an answer cut short" => '[{"Names":["/db"],"Mounts":[');
+foreach ( $bad + array("a container without its mounts" => '[{"Names":["/db"],"State":"dead"}]') as $why => $line ) {
+  $docker = array("/containers/json?all=1" => $line);
+  $refuses("container list: $why", "Docker isn't running (or its engine can't be reached)", $answer);
+  $reply = post(array("action" => "deleteTemplates", "files" => array("$tpl/my-db.xml")), array());
+  check("container list: $why: a template delete is refused", is_file("$tpl/my-db.xml") && strpos($reply, $answer) === 0, $reply);
+}
+foreach ( $bad + array("no list in it" => '{"Warnings":null}') as $why => $line ) {
+  $docker = array("/volumes" => $line);
+  $refuses("volumes: $why", str_replace("'", "&#039;", $answer), $answer);
+}
+$docker = array();
+$answer = "The VM service is on but its VMs can't be read, so the plugin can't tell which folders they use.";
+symlink("/gone", "$vms/Windows.xml");
+$refuses("a VM that can't be read", str_replace("'", "&#039;", $answer), $answer);
+wipe($vms);
+$refuses("the VM service is on without its VMs", str_replace("'", "&#039;", $answer), $answer);
+$domainCfg("disable");
+$list = scan($media, "yes");
+check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($unsaved[0], "$A/Ann's VM, v2", "$A/left", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
+$docker = array("/containers/json?all=1" => '[{"Names":["/web/db","/db"],"Mounts":[]}]', "/volumes" => '{"Volumes":null,"Warnings":null}');   // --link gives db a second name
+$reply = post($scanAll, array());
+check("stale templates: an installed container is known by its own name, also with no volumes at all", strpos($reply, "Stale templates: none") !== false, $reply);
+$docker = array();
+wipe($tpl); wipe($A); wipe("/etc/libvirt"); unlink("/boot/config/domain.cfg");
 
 // The tree under a row, through the real tree.php: each item's attributes, its link and its text, or the one note
 put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$A/\"\n");

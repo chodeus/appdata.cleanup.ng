@@ -9,29 +9,27 @@
 require_once("/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerClient.php");
 require_once("/usr/local/emhttp/plugins/community.applications/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php");
+require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/inuse.php");
 
 switch ($_POST['action']) {
 
 case 'getOrphanAppdata':
 	libxml_use_internal_errors(true);
   $all_files = glob("/boot/config/plugins/dockerMan/templates-user/*.xml");
-  $dockerRunning = is_dir("/var/lib/docker/tmp");
-  $dockerHealthy = true;
-  if ( $dockerRunning ) {
-    $DockerClient = new DockerClient();
-    $info = $DockerClient->getDockerContainers();
-    # getDockerContainers() returns [] for BOTH "no containers" and an API failure; disambiguate before trusting it
-    if ( empty($info) ) $dockerHealthy = appdataCleanupNgContainerListTrustworthy($DockerClient);
-  } else {
-    $info = array();
-  }
-
+  $containers = appdataCleanupNgContainers($why);
   # fail closed: if Docker is stopped OR running-but-unreachable, the in-use set is untrustworthy -> offer nothing rather than risk a live folder
-  if ( ! $dockerRunning || ! $dockerHealthy ) {
+  if ( $containers === null ) {
     appdataCleanupNgLog("docker service not running or unreachable during scan; offered nothing (fail closed)",LOG_WARNING);
     echo "<div class='acng-empty'>Docker isn't running (or its engine can't be reached), so in-use appdata can't be determined. Nothing is being offered, to avoid deleting folders that are actually in use. Reload once Docker is responsive.</div>";
     break;
   }
+  $users = appdataCleanupNgFolderUsers($containers,$why);
+  if ( $users === null ) {
+    appdataCleanupNgLog("scan offered nothing (fail closed): ".$why,LOG_WARNING);
+    echo "<div class='acng-empty'>".nl2br(htmlspecialchars($why,ENT_QUOTES))."</div>";
+    break;
+  }
+  $inUse = appdataCleanupNgInUse($users);
 
   $availableVolumes = array();
   $ownedBy = array();   # owning appdata folder (e.g. "kometa") -> app that owns it via its /config mount
@@ -64,27 +62,8 @@ case 'getOrphanAppdata':
 		}
 	}
 
-  # canonical form so cache/user and trailing-slash differences compare reliably
-  # canonical host path -> container name -> raw mounts as configured (keys-as-set); the key set IS the in-use set
-  $inUseBy = array();
-  foreach ($info as $installedDocker) {
-    if ( ! is_array($installedDocker['Volumes']) ) continue;
-    foreach ($installedDocker['Volumes'] as $volume) {
-      $host = explode(":",$volume);
-      # a mount through a symlink also protects the link's target
-      foreach ( appdataCleanupNgPathViews($host[0]) as $c ) $inUseBy[$c][(string)$installedDocker['Name']][$host[0]] = true;
-    }
-  }
-
-  # match folder-itself or anything inside it, but a broad parent mount (e.g. a backup tool mounting all of /mnt/user/appdata) must NOT exclude every candidate
   foreach ($availableVolumes as $key => $volume) {
-    $names = array_flip(appdataCleanupNgPathViews($volume['HostDir']));
-    foreach ($inUseBy as $u => $unused) {
-      if ( appdataCleanupNgCoveredBy($u,$names) ) {
-        unset($availableVolumes[$key]);
-        break;
-      }
-    }
+    if ( appdataCleanupNgUsedBy(appdataCleanupNgPathViews($volume['HostDir']),$inUse) ) unset($availableVolumes[$key]);
   }
 
   # drop "borrowed" folders: owned via /config by a different app than the template that surfaced them
@@ -159,7 +138,7 @@ case 'getOrphanAppdata':
       $fsScanSkipped = appdataCleanupNgExplain("","A Docker Compose stack can't be fully read, so the scan can't tell which folders are in use","Fix or remove the stack in Compose Manager",$composeUncertain);
     } else {
       $coveredSegs = $templateSegs;
-      foreach ( $inUseBy as $u => $unused ) { $s = appdataCleanupNgOwnerSegment($u); if ( $s !== "" ) $coveredSegs[$s] = true; }
+      foreach ( $inUse as $u => $unused ) { $s = appdataCleanupNgOwnerSegment($u); if ( $s !== "" ) $coveredSegs[$s] = true; }
       foreach ( $composeProtected as $p ) { $s = appdataCleanupNgOwnerSegment($p); if ( $s !== "" ) $coveredSegs[$s] = true; }
       $fsOrphans = appdataCleanupNgFilesystemOrphans($coveredSegs);
       foreach ( $fsOrphans as $key => $volume ) {
@@ -171,29 +150,14 @@ case 'getOrphanAppdata':
 
   # log one line per scan so "nothing showed up" is diagnosable without UI noise
   appdataCleanupNgLog(sprintf("scan - templates=%d, docker_containers=%d, compose_protected=%d, offered=%d, fs_offered=%d%s",
-    count($all_files), count($info), count($composeProtected), count($availableVolumes), count($fsOrphans),
+    count($all_files), count($containers), count($composeProtected), count($availableVolumes), count($fsOrphans),
     is_dir("/var/lib/docker/tmp") ? "" : " [docker service not running]"));
 
-  $renderRow = function($volume,$noTemplate=false,$mountedBy=array()) {
+  $renderRow = function($volume,$noTemplate=false) {
     $sizeLabel = appdataCleanupNgFormatBytes(appdataCleanupNgFolderSizeBytes($volume['HostDir']));
     $zfs = appdataCleanupNgResolveZfsDataset($volume['HostDir']);
     $badges = "";
     if ( $zfs !== "" ) $badges .= "<span class='acng-zfs' title='ZFS dataset: ".htmlspecialchars($zfs,ENT_QUOTES)."'>ZFS</span>";
-    if ( ! empty($mountedBy) ) {
-      ksort($mountedBy,SORT_STRING);   # SORT_STRING: all-numeric container names become int keys, keep alphabetical intent
-      # structured tooltip content; hidden ([hidden] + CSS, aria-hidden so it can't join the checkbox label), shown as a floating tip by the page JS (native title can't be styled)
-      $tip = "<span class='acng-tipbox' hidden aria-hidden='true'>"
-           . "<span class='acng-tiphead'>A container (running or stopped) bind-mounts a parent of this folder &mdash; it may still be in use.</span>";
-      foreach ($mountedBy as $n => $paths) {
-        $paths = array_keys($paths);
-        sort($paths,SORT_STRING);
-        # ENT_SUBSTITUTE: an invalid-UTF-8 byte in a path must not blank the whole line (bare flags return "")
-        $tip .= "<span class='acng-tiprow'><span class='acng-tipname'>".htmlspecialchars((string)$n,ENT_QUOTES|ENT_SUBSTITUTE)."</span>"
-              . "<span class='acng-tippaths'>".htmlspecialchars(implode(", ",$paths),ENT_QUOTES|ENT_SUBSTITUTE)."</span></span>";
-      }
-      $tip .= "</span>";
-      $badges .= "<span class='acng-notpl acng-hastip' tabindex='0'>in use by mount".$tip."</span>";
-    }
     if ( $noTemplate ) $badges .= "<span class='acng-notpl' title='No saved template references this folder'>no template</span>";
     $h = htmlspecialchars($volume['HostDir'],ENT_QUOTES);
     $zfsAttr = $zfs !== "" ? " data-zfs='1'" : "";
@@ -217,25 +181,14 @@ case 'getOrphanAppdata':
     echo "<div class='acng-empty'>No orphaned appdata folders found.</div>";
   } else {
     echo "<div class='acng-list'>";
-    # a container or stack that mounts a whole appdata root is named once here, not on every row
+    # what can reach a whole appdata root is named here: whether it uses one of the folders can't be told
     $stacks = array_map(function($name) { return $name." (Compose stack)"; },$composeRootBound);
-    $rootMounters = array_merge(appdataCleanupNgRootMounters($info),$stacks);
+    $rootMounters = array_merge(appdataCleanupNgRootMounters($users),$stacks);
     if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".htmlspecialchars(implode(", ",$rootMounters),ENT_QUOTES|ENT_SUBSTITUTE)." can reach appdata folders through a whole-share mount. Check that none of these folders is theirs.</div>";
-    # badge (don't hide) a real orphan under a narrower in-use bind mount, so the user is warned it may be live
-    $mountedBy = function($hostDir) use ($inUseBy) {
-      $by = array();   # container name -> parent-mount set that reaches this folder
-      foreach (appdataCleanupNgPathViews($hostDir) as $cand) {
-        foreach ($inUseBy as $u => $containers) {
-          if ( $u === $cand || ! appdataCleanupNgPathUnder($cand,$u) || appdataCleanupNgCoversAppdataRoot($u) ) continue;
-          foreach ($containers as $n => $paths) $by[$n] = isset($by[$n]) ? $by[$n] + $paths : $paths;
-        }
-      }
-      return $by;
-    };
-    foreach ($availableVolumes as $volume) echo $renderRow($volume,false,$mountedBy($volume['HostDir']));
+    foreach ($availableVolumes as $volume) echo $renderRow($volume);
     if ( ! empty($fsOrphans) ) {
       echo "<div class='acng-section'>&#9888; No saved template &mdash; found by filesystem scan. Verify carefully before deleting.</div>";
-      foreach ($fsOrphans as $volume) echo $renderRow($volume,true,$mountedBy($volume['HostDir']));
+      foreach ($fsOrphans as $volume) echo $renderRow($volume,true);
     }
     echo "</div>";
   }
@@ -253,9 +206,7 @@ case 'getOrphanAppdata':
 
   # opt-in: stale templates (saved templates with no installed container)
   if ( getPost("stale","no") === "yes" ) {
-    $installedNames = array();
-    foreach ( $info as $c ) if ( ! empty($c['Name']) ) $installedNames[] = $c['Name'];
-    $stale = appdataCleanupNgStaleTemplates($installedNames);
+    $stale = appdataCleanupNgStaleTemplates(array_keys($containers));
     if ( empty($stale) ) {
       echo "<div class='acng-templates'><div class='acng-sub'>Stale templates: none (every saved template has an installed container).</div></div>";
     } else {
@@ -282,21 +233,16 @@ case "deleteAppdata":
   # array param avoids the old "*"-separator collision (a folder whose name contains "*" split into two real siblings)
   $paths = ( isset($_POST['paths']) && is_array($_POST['paths']) ) ? $_POST['paths'] : explode("*",(string)getPost("paths",""));
   $zfsEnabled = getPost("zfs","no") === "yes";
-  # orphan status is only trustworthy from the live container list; if we can't read it, refuse (fail closed)
-  # rather than trust the client's submitted paths while the in-use set is unknowable (mirrors deleteTemplates)
-  if ( ! is_dir("/var/lib/docker/tmp") ) {
-    appdataCleanupNgLog("deleteAppdata refused: docker service not running (can't confirm orphan status)",LOG_WARNING);
-    echo appdataCleanupNgDockerRefusal(false); break;
-  }
-  $dcDel = new DockerClient();
-  $liveDel = $dcDel->getDockerContainers();
-  if ( empty($liveDel) && ! appdataCleanupNgContainerListTrustworthy($dcDel) ) {
-    appdataCleanupNgLog("deleteAppdata refused: docker engine unreachable (can't confirm orphan status)",LOG_WARNING);
-    echo appdataCleanupNgDockerRefusal(true); break;
+  # if what uses folders now can't be read, refuse (fail closed) rather than trust the client's submitted paths
+  $containers = appdataCleanupNgContainers($why);
+  $users = $containers === null ? null : appdataCleanupNgFolderUsers($containers,$why);
+  if ( $users === null ) {
+    appdataCleanupNgLog("deleteAppdata refused: ".$why,LOG_WARNING);
+    echo $why; break;
   }
   # The scan that produced these paths is a snapshot; a container can start before the user
-  # confirms. Re-check against the live mounts and the compose set instead of trusting it.
-  $inUseNow = appdataCleanupNgInUsePaths($liveDel);
+  # confirms. Re-check against what uses folders now and the compose set instead of trusting it.
+  $inUseNow = appdataCleanupNgInUse($users);
   $composeNow = array();
   $composeUncertainDel = array();
   foreach ( appdataCleanupNgComposeReferencedPaths($composeUncertainDel) as $cp ) $composeNow[$cp] = true;
@@ -329,15 +275,13 @@ case "deleteAppdata":
       $refused[] = appdataCleanupNgExplain($path,"A link to a folder outside the appdata share, so this plugin won't delete it","Delete the link yourself if you're sure nothing needs it");
       continue;
     }
-    # a container or stack may reference the link or its target, so both names are checked; containment is
-    # one-direction on purpose (as in the scan): a parent mount such as /mnt/user is named there, not in-use
-    $claimed = false; $live = false;
-    foreach ( array_unique(array_merge(appdataCleanupNgPathViews($path),appdataCleanupNgPathViews($real))) as $c ) {
-      if ( appdataCleanupNgCoveredBy($c,$composeNow) ) $claimed = true;
-      foreach ( $inUseNow as $u => $unused ) if ( appdataCleanupNgPathUnder($u,$c) ) $live = true;
-    }
+    # what uses it may name the link or its target, so both names are checked
+    $names = array_unique(array_merge(appdataCleanupNgPathViews($path),appdataCleanupNgPathViews($real)));
+    $claimed = false;
+    foreach ( $names as $c ) if ( appdataCleanupNgCoveredBy($c,$composeNow) ) $claimed = true;
+    $user = appdataCleanupNgUsedBy($names,$inUseNow);
     if ( $claimed ) { $refused[] = appdataCleanupNgExplain($path,"Used by a Compose stack","Remove the stack, or its mapping, in Compose Manager first"); continue; }
-    if ( $live )    { $refused[] = appdataCleanupNgExplain($path,"Mapped into an installed container","Remove the container, or change its mapping, first"); continue; }
+    if ( $user )    { $refused[] = appdataCleanupNgExplain($path,$user[2],$user[3]); continue; }
     # ZFS dataset: must be destroyed, never rm -rf (which empties a mounted dataset)
     $dataset = appdataCleanupNgResolveZfsDataset($real);
     if ( $dataset !== "" ) {
@@ -410,20 +354,13 @@ case "deleteTemplates":
   $files = ( isset($_POST['files']) && is_array($_POST['files']) ) ? $_POST['files'] : explode("*",(string)getPost("files",""));
   # staleness can only be judged from the live container list; if we can't read it, refuse (fail closed) rather than
   # treat an empty list as "everything is stale" and delete the saved config of a running app
-  if ( ! is_dir("/var/lib/docker/tmp") ) {
-    appdataCleanupNgLog("deleteTemplates refused: docker service not running (can't confirm staleness)",LOG_WARNING);
-    echo appdataCleanupNgDockerRefusal(false); break;
+  $containers = appdataCleanupNgContainers($why);
+  if ( $containers === null ) {
+    appdataCleanupNgLog("deleteTemplates refused: ".$why,LOG_WARNING);
+    echo $why; break;
   }
-  $dc = new DockerClient();
-  $info = $dc->getDockerContainers();
-  if ( empty($info) && ! appdataCleanupNgContainerListTrustworthy($dc) ) {
-    appdataCleanupNgLog("deleteTemplates refused: docker engine unreachable (can't confirm staleness)",LOG_WARNING);
-    echo appdataCleanupNgDockerRefusal(true); break;
-  }
-  $installedNames = array();
-  foreach ( (array)$info as $c ) if ( ! empty($c['Name']) ) $installedNames[] = $c['Name'];
   $staleFiles = array();
-  foreach ( appdataCleanupNgStaleTemplates($installedNames) as $t ) $staleFiles[$t['file']] = true;
+  foreach ( appdataCleanupNgStaleTemplates(array_keys($containers)) as $t ) $staleFiles[$t['file']] = true;
   $n = 0; $refusedTpl = array();
   foreach ( $files as $f ) {
     $f = (string)$f;
