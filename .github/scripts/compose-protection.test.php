@@ -2,7 +2,7 @@
 // Compose protection and the ignore list through the real helpers, on the real paths they read.
 // It writes /boot/config and /mnt/user/appdata, so it runs only in a throwaway container: docker run ... php:8.2-cli
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/tmp/acng-cwd", "/var/log/plugins"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/cache", "/mnt/disk1", "/tmp/acng-cwd", "/var/log/plugins"));
 $helpers = $argv[1] ?? __DIR__ . "/../../source/appdata.cleanup.ng/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php";
 require $helpers;
 @mkdir("/var/log/plugins", 0755, true);
@@ -233,15 +233,16 @@ $protected = appdataCleanupNgComposeReferencedPaths($uncertain);
 touch("/var/log/plugins/compose.manager.plg");
 check("Compose Manager uninstalled: the stacks it left are ignored", $uncertain === array() && $protected === array(), json_encode(array($uncertain, $protected)));
 
-// The containers whose binds reach every appdata folder
+// The containers whose binds reach every appdata folder: appdata is on the cache pool, and disk1 holds none of it
+foreach ( array($appdata, "/mnt/cache/appdata", "/mnt/disk1/films") as $folder ) @mkdir($folder, 0755, true);
 $mounters = appdataCleanupNgRootMounters(array(
   array("Name" => "FileZilla", "Volumes" => array("/mnt/user:/data:rw")), array("Name" => "app", "Volumes" => array("/mnt/user/appdata/app:/config:rw")),
   array("Name" => "notifiarr", "Volumes" => array("/mnt/cache:/cache:ro", "/mnt/user:/user:ro")), array("Name" => "noVolumes"),
 ));
 check("whole-share mounts named once each", $mounters === array("FileZilla", "notifiarr"), json_encode($mounters));
 # the page badges a row only for a mount that doesn't cover the whole root
-$covers = array_map("appdataCleanupNgCoversAppdataRoot", array("/mnt", "/mnt/user", "/mnt/cache", "/mnt/user/appdata", "/mnt/user/appdata/media"));
-check("a whole-share mount is told apart from one inside appdata", $covers === array(true, true, true, true, false), json_encode($covers));
+$covers = array_map("appdataCleanupNgCoversAppdataRoot", array("/", "/mnt", "/mnt/user/", "/mnt/cache", "/mnt/user/appdata", "/mnt/disk1", "/mnt/user/appdata/media"));
+check("a mount of the whole appdata root is told apart from one of a disk without appdata, or inside appdata", $covers === array(true, true, true, true, true, false, false), json_encode($covers));
 
 // The ignore list
 $ignore = appdataCleanupNgIgnoreFile();

@@ -2,7 +2,7 @@
 // Stale templates, folder sizes and the scan's list. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/disks", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -140,17 +140,25 @@ check("scan: a whole-share mount is named once above the rows and in no badge", 
 $list = scan($media + array("FileZilla" => "/mnt/user:/data"), "yes");
 $unsaved = array("\u{26A0} No saved template \u{2014} found by filesystem scan. Verify carefully before deleting.", "$A/nosaved");
 check("scan: still once with the filesystem scan on", $list === array_merge(array($reach("FileZilla")), $rows, $unsaved), json_encode($list));
+$tank = $media + array("Plex" => "/mnt/tank:/media");
+@mkdir("/mnt/tank/films", 0755, true);
+$list = scan($tank);
+check("scan: a mount of a pool that holds no appdata is not named", $list === $rows, json_encode($list));
+@mkdir("/mnt/tank/appdata", 0755);
+$list = scan($tank);
+check("scan: it is once that pool holds some", $list === array_merge(array($reach("Plex")), $rows), json_encode($list));
 put("/var/log/plugins/compose.manager.plg", "");   // Compose Manager installed
 put("/boot/config/plugins/compose.manager/projects/web/docker-compose.yml", "services:\n  app:\n    image: x\n    volumes:\n      - /mnt/user:/data\n");
 $list = scan($media);
 check("scan: a stopped stack with a whole-share mount is named as a stack", $list === array_merge(array($reach("web (Compose stack)")), $rows), json_encode($list));
-wipe("/boot/config/plugins/compose.manager");
-$disk = "/mnt/disks/ssd/appdata";
-put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$disk/\"\n");
-put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$disk/old")));
-@mkdir("$disk/old", 0755, true);
-$list = scan(array("FileZilla" => "/mnt/user:/data", "krusader" => "/mnt/disks:/disks"));
-check("scan: with appdata on an unassigned disk, only a mount that reaches it is named", $list === array($reach("krusader"), "$disk/old"), json_encode($list));
+// Appdata on an unassigned disk: /mnt/user reaches none of it, unless an appdata share is still there too (its folders are offered as well)
+foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/disks/appdata" => array($reach("krusader, web (Compose stack)"), "$A/media/deep")) as $disk => $expected ) {
+  put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$disk/\"\n");
+  put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$disk/old")));
+  @mkdir("$disk/old", 0755, true);
+  $list = scan(array("krusader" => "/mnt/disks:/disks"));
+  check("scan: with appdata at $disk, what reaches an offered folder is named", $list === array_merge($expected, array("$disk/old")), json_encode($list));
+}
 
 if ( $fail ) exit(1);
 echo "stale template, folder size and scan list tests passed\n";
