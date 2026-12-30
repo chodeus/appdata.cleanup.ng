@@ -47,6 +47,19 @@ function findAppdata($volumes) {
   return $path;
 }
 
+# a file's text; false when it can't be read whole: after a read error PHP gives the part it got, not false
+function appdataCleanupNgReadWhole($file) {
+  $text = @file_get_contents($file);
+  return ( $text !== false && strlen($text) === @filesize($file) ) ? $text : false;
+}
+
+# the values in a settings file; null when it isn't there, can't be read whole or doesn't parse
+function appdataCleanupNgReadSettings($file) {
+  $text = appdataCleanupNgReadWhole($file);
+  $values = $text === false ? false : @my_parse_ini_string($text);
+  return is_array($values) ? $values : null;
+}
+
 # One definition of path containment; callers state the direction.
 # true when $inner is $outer itself or sits underneath it.
 function appdataCleanupNgPathUnder($inner,$outer) {
@@ -472,7 +485,7 @@ function appdataCleanupNgStaleTemplates($installedNames) {
 # the page's list of them
 function appdataCleanupNgStaleList($installedNames) {
   $stale = appdataCleanupNgStaleTemplates($installedNames);
-  if ( empty($stale) ) return "<div class='acng-templates'><div class='acng-sub'>Stale templates: none (every saved template has an installed container).</div></div>";
+  if ( empty($stale) ) return "<div class='acng-templates'><div class='acng-sub'>Stale templates: none found.</div></div>";
   $rows = "";
   foreach ( $stale as $t ) {
     $exists = $t['appdata'] !== "" && is_dir(str_replace("/mnt/cache/","/mnt/user/",$t['appdata']));
@@ -697,10 +710,10 @@ function appdataCleanupNgEnvValue($v) {
 # false when the file is there but can't be read
 function appdataCleanupNgParseEnvFile($file,&$env) {
   if ( ! is_file($file) ) return true;
-  $lines = @file($file,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES);
-  if ( $lines === false ) return false;
+  $text = appdataCleanupNgReadWhole($file);
+  if ( $text === false ) return false;
   $own = array();
-  foreach ( $lines as $line ) {
+  foreach ( explode("\n",$text) as $line ) {
     $pair = appdataCleanupNgEnvLine($line);
     if ( $pair !== null && $pair[0] !== "" ) $own[$pair[0]] = $pair[1];
   }
@@ -729,7 +742,7 @@ function appdataCleanupNgExpandEnv($text,$env) {
 function appdataCleanupNgProjectMeta($proj) {
   $meta = array();
   foreach ( array("indirect","indirect_mode","envpath","extra_compose_files") as $name ) {
-    $text = is_file($proj."/".$name) ? @file_get_contents($proj."/".$name) : "";
+    $text = is_file($proj."/".$name) ? appdataCleanupNgReadWhole($proj."/".$name) : "";
     if ( $text === false ) return null;
     $meta[$name] = trim($text);
   }
@@ -1021,7 +1034,7 @@ function appdataCleanupNgTrustedHost($host) {
 
 # a compose file's text ready to scan: variables filled in, Windows line endings and trailing comments gone; false if unreadable
 function appdataCleanupNgComposeText($file,$env) {
-  $contents = @file_get_contents($file);
+  $contents = appdataCleanupNgReadWhole($file);
   if ( $contents === false ) return false;
   $contents = appdataCleanupNgExpandEnv(str_replace("\r","",$contents),$env);   # a Windows line ending is not part of a path
   # a trailing YAML comment ("- /x:/y   # note") is not part of the path; a " #" inside quotes is
@@ -1172,9 +1185,8 @@ function appdataCleanupNgComposeProjectsDir(&$why = null) {
   foreach ( array("/usr/local/emhttp/plugins/compose.manager/default.cfg","/boot/config/plugins/compose.manager/compose.manager.cfg") as $cfg ) {
     if ( ! file_exists($cfg) ) continue;
     $why = "Compose Manager: its settings file ".$cfg." can't be read, so where its stacks are isn't known";
-    if ( ! is_readable($cfg) ) return null;   # Unraid's my_parse_ini_file reads an unreadable file as empty
-    $values = @my_parse_ini_file($cfg);
-    if ( ! is_array($values) ) return null;   # a settings file that doesn't parse
+    $values = appdataCleanupNgReadSettings($cfg);
+    if ( $values === null ) return null;
     if ( ! empty($values['PROJECTS_FOLDER']) ) $folder = rtrim((string)$values['PROJECTS_FOLDER'],"/");
   }
   $why = "Compose Manager: its stacks folder setting ".$folder." isn't an absolute path";

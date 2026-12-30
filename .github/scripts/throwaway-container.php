@@ -6,7 +6,7 @@ function acngTestRefuseUnlessThrowaway($roots) {
   if ( $table === false ) { fwrite(STDERR, "refusing to run: the mount table can't be read\n"); exit(2); }
   foreach ( $table as $line ) {
     $mount = stripcslashes(explode(" ",$line)[4] ?? "/");   # mountinfo escapes a space as \040
-    if ( $mount === "/" ) continue;
+    if ( $mount === "/" || ( $mount === "/dev" && strpos($line," - tmpfs ") ) ) continue;   # Docker's own /dev is a tmpfs, the host's a devtmpfs
     foreach ( $roots as $root ) {
       if ( $mount === $root || strpos($root,$mount."/") === 0 || strpos($mount,$root."/") === 0 ) { fwrite(STDERR, "refusing to run: $mount is a mount, and this test wipes $root\n"); exit(2); }
     }

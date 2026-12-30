@@ -2,10 +2,15 @@
 # What on this server uses which folders. What can't be read comes back as null, and then nothing may be offered or deleted.
 # The VMs of a VM service that is off can't be known: their folders aren't here, and that blocks nothing
 
-# a refused delete when Docker can't say which folders are in use
+# why nothing is offered or deleted when Docker can't say which folders are in use
 function appdataCleanupNgDockerRefusal($running) {
   return $running ? appdataCleanupNgExplain("","Docker didn't answer, so the plugin can't tell which folders are in use","Try again in a minute")
     : appdataCleanupNgExplain("","Docker isn't running, so the plugin can't tell which folders are in use","Start Docker in Settings, Docker, then try again");
+}
+
+# the same when a file on Unraid's boot device can't be read: $what it is, and what that leaves $unknown
+function appdataCleanupNgSettingsRefusal($what,$unknown) {
+  return appdataCleanupNgExplain("",$what." can't be read, so the plugin can't tell ".$unknown,"Check Unraid's boot device, usually the USB flash drive, then try again");
 }
 
 # Docker's answer at $url, decoded; null when it gave no whole answer
@@ -46,7 +51,7 @@ function appdataCleanupNgVms($serviceOn) {
   if ( $files === false ) return $serviceOn ? null : array();
   $vms = array();
   foreach ( preg_grep('/\.xml$/',$files) as $file ) {
-    $xml = @file_get_contents($dir."/".$file);
+    $xml = appdataCleanupNgReadWhole($dir."/".$file);
     if ( $xml === false ) return null;
     $paths = array();
     preg_match_all('#/mnt/[^\'"<>\n]*#',$xml,$values);   # inside a value libvirt writes these as entities
@@ -66,8 +71,12 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $why = appdataCleanupNgDockerRefusal(true);
   $volumes = appdataCleanupNgDockerGet("/volumes");
   if ( $volumes === null || ! array_key_exists("Volumes",$volumes) ) return null;
-  $docker = @my_parse_ini_file("/boot/config/docker.cfg");
-  $service = @my_parse_ini_file("/boot/config/domain.cfg");
+  $why = appdataCleanupNgSettingsRefusal("Unraid's Docker settings","where Docker keeps its storage");
+  $docker = appdataCleanupNgReadSettings("/boot/config/docker.cfg");
+  if ( empty($docker['DOCKER_IMAGE_FILE']) ) return null;   # Docker runs, so they name it
+  $why = appdataCleanupNgSettingsRefusal("Unraid's VM settings","which folders the VMs use");
+  $service = appdataCleanupNgReadSettings("/boot/config/domain.cfg");
+  if ( empty($service['SERVICE']) && is_file("/boot/config/domain.cfg") ) return null;   # no such file: the VM service was never set up
   $vms = appdataCleanupNgVms(($service['SERVICE'] ?? "") === "enable");
   $why = appdataCleanupNgExplain("","The VM service is on but its VMs can't be read, so the plugin can't tell which folders they use","Check Settings, VM Manager, then try again");
   if ( $vms === null ) return null;
@@ -84,7 +93,7 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
     $add($name." (Docker volume)",$paths,"Used by the Docker volume ".$name,"If nothing needs it any more, run docker volume rm ".$name.", then try again");
   }
   foreach ( $vms as $name => $paths ) $add($name." (VM)",$paths,"Used by the VM ".$name,"Change the VM so it doesn't use this folder, or remove the VM, then try again");
-  $add("Docker",array($docker['DOCKER_IMAGE_FILE'] ?? ""),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
+  $add("Docker",array($docker['DOCKER_IMAGE_FILE']),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
   $places = array($service['IMAGE_FILE'] ?? "",$service['DOMAINDIR'] ?? "",$service['MEDIADIR'] ?? "",$service['VIRTIOISO'] ?? "");
   $add("VM service",$places,"The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
   return $users;

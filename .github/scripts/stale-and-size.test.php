@@ -2,7 +2,7 @@
 // Stale templates, folder sizes, the scan's list, what a delete refuses, the folder tree and a file's preview. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/etc/libvirt", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/dev/log", "/etc/libvirt", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -50,6 +50,8 @@ $expected = array(
 );
 ksort($stale);
 check("stale templates: installed, nameless and broken ones left out; a /config path wins, else the first appdata path", $stale === $expected, json_encode($stale));
+$none = appdataCleanupNgStaleList(array_merge(array("plex"), array_keys($expected)));
+check("stale templates: with every other one installed, the page doesn't claim it for the nameless and broken ones", strip_tags($none) === "Stale templates: none found.", $none);
 check("stale templates: a single <Config> arrives as a record", isset(readXmlFile("$tpl/my-solo.xml")['Config']['@attributes']));
 
 // Folder sizes: du's figure, cached by mtime in a private file that a planted link can't redirect
@@ -121,6 +123,9 @@ put("$plugins/dynamix.docker.manager/include/DockerClient.php", '<?php class Doc
 copy($ca, "$plugins/community.applications/include/helpers.php");
 symlink(dirname($helpers, 2), "$plugins/appdata.cleanup.ng");
 @mkdir("/var/lib/docker/tmp", 0755, true);   // Docker running
+// Unraid's Docker settings: where appdata is, and where Docker keeps its own storage, which they always name
+function dockerCfg($appdata, $storage = "/mnt/user/system/docker/docker.img") { put("/boot/config/docker.cfg", "DOCKER_ENABLED=\"yes\"\nDOCKER_IMAGE_FILE=\"$storage\"\nDOCKER_APP_CONFIG_PATH=\"$appdata/\"\n"); }
+dockerCfg($A);
 require "$plugins/dynamix.docker.manager/include/DockerClient.php";
 require dirname($helpers) . "/inuse.php";
 putenv("ACNG_DOCKER=" . json_encode(array("/x" => '{"message":"page not found"}')));
@@ -200,7 +205,7 @@ $list = scan($media);
 check("scan: a stopped stack with a whole-share mount is named as a stack, its name as text", $list === array_merge(array($reach("web <b> (Compose stack)")), $rows), json_encode($list));
 // Appdata on an unassigned disk: /mnt/user reaches none of it, unless an appdata share is still there too (its folders are offered as well)
 foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/disks/appdata" => array($reach("krusader, web <b> (Compose stack)"), "$A/media/deep")) as $disk => $expected ) {
-  put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$disk/\"\n");
+  dockerCfg($disk);
   put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$disk/old")));
   @mkdir("$disk/old", 0755, true);
   $list = scan(array("krusader" => "/mnt/disks:/disks"));
@@ -208,7 +213,7 @@ foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/dis
 }
 // Appdata set on /mnt/user0 itself: a folder used through /mnt/user or a pool is still that folder
 $old = "/mnt/user0/appdata/old";
-put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"/mnt/user0/appdata/\"\n");
+dockerCfg("/mnt/user0/appdata");
 put("$tpl/my-deep.xml", template("deep", cfg("Path", "/config", "/mnt/user0/appdata/media/deep")));
 put("$tpl/my-left.xml", template("left", cfg("Path", "/config", "/mnt/user0/appdata/left")));
 put("$tpl/my-old.xml", template("old", cfg("Path", "/config", $old)));
@@ -236,7 +241,7 @@ $users = array(   // folder => what a delete of it says
 );
 $domainCfg = function($service) use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$A/domains/\"\nMEDIADIR=\"$A/isos/\"\nVIRTIOISO=\"$A/drivers/virtio-win.iso\"\n"); };
 $domainCfg("enable");
-put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$A/\"\nDOCKER_IMAGE_FILE=\"$A/docker/docker.img\"\n");
+dockerCfg($A, "$A/docker/docker.img");
 put("$vms/Home Assistant.xml", "<domain type='kvm'>\n  <source file='$A/Ann&apos;s VM, v2/haos.qcow2'/>\n  <source dir='/mnt/user/'/>\n  <qemu:arg value='local,path=$A/shared,tag=x,path=$A/second,ro'/>\n</domain>\n");
 $docker["/volumes"] = json_encode(array("Warnings" => null, "Volumes" => array(
   array("Name" => "elsewhere", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/elsewhere/_data", "Options" => null),
@@ -288,9 +293,21 @@ foreach ( $bad + array("no list in it" => '{"Warnings":null}') as $why => $line 
   $refuses("volumes: $why", str_replace("'", "&#039;", $answer), $answer);
 }
 $docker = array();
+foreach ( array("docker.cfg" => "Unraid's Docker settings can't be read, so the plugin can't tell where Docker keeps its storage.", "domain.cfg" => "Unraid's VM settings can't be read, so the plugin can't tell which folders the VMs use.") as $cfg => $answer ) {
+  $kept = file_get_contents("/boot/config/$cfg");
+  foreach ( array("that doesn't parse" => $kept . "MORE=\"\n", "that is empty" => "") as $state => $body ) {
+    put("/boot/config/$cfg", $body);
+    $refuses("a $cfg $state", str_replace("'", "&#039;", $answer), $answer);
+  }
+  if ( $cfg === "docker.cfg" ) { unlink("/boot/config/$cfg"); $refuses("no $cfg", str_replace("'", "&#039;", $answer), $answer); }
+  put("/boot/config/$cfg", $kept);
+}
 $answer = "The VM service is on but its VMs can't be read, so the plugin can't tell which folders they use.";
-symlink("/gone", "$vms/Windows.xml");
-$refuses("a VM that can't be read", str_replace("'", "&#039;", $answer), $answer);
+foreach ( array("isn't there" => "/gone", "gives less than its size says, as after a read error," => "/sys/kernel/uevent_seqnum") as $state => $target ) {
+  symlink($target, "$vms/Windows.xml");
+  $refuses("a VM whose file $state can't be read", str_replace("'", "&#039;", $answer), $answer);
+  unlink("$vms/Windows.xml");
+}
 wipe($vms);
 $refuses("the VM service is on without its VMs", str_replace("'", "&#039;", $answer), $answer);
 $domainCfg("disable");
@@ -306,7 +323,7 @@ $docker = array();
 wipe($tpl); wipe($A); wipe("/etc/libvirt"); unlink("/boot/config/domain.cfg");
 
 // The tree under a row, through the real tree.php: each item's attributes, its link and its text, or the one note
-put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$A/\"\n");
+dockerCfg($A);
 $tree = function($dir, $root = null) use ($A) {
   $dom = new DOMDocument();
   @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("root" => rawurlencode($root ?? "$A/tree"), "dir" => rawurlencode($dir)), array(), "tree.php"));

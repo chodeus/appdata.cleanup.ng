@@ -146,6 +146,7 @@ $unreadable = array(
   "envpath" => array("$projects/p/docker-compose.yml" => $defaulted, "$projects/p/envpath" => "/mnt/user/settings/stack.env", "/mnt/user/settings/stack.env" => "APPDIR=/mnt/user/appdata/hidden\n"),
   "extra_compose_files" => array("$projects/p/docker-compose.yml" => "services: {}\n", "$projects/p/extra_compose_files" => "extra.yml\n", "$projects/p/extra.yml" => $bind("extra")),
   "indirect_mode" => array("$projects/p/indirect" => "$appdata/home", "$projects/p/indirect_mode" => "file", "$appdata/home/docker-compose.yml" => $bind("modeapp")),
+  "docker-compose.yml" => array("$projects/p/docker-compose.yml" => $bind("own")),
 );
 foreach ( $unreadable as $name => $files ) {
   wipe("/boot/config/plugins/compose.manager"); wipe($appdata); wipe("/mnt/user/settings");
@@ -155,6 +156,12 @@ foreach ( $unreadable as $name => $files ) {
   $said = stream_get_contents($pipes[1]);
   proc_close($child);
   check("an unreadable $name: uncertain", ! empty(json_decode($said, true)[0] ?? null), $said);
+  unlink("$projects/p/$name");
+  symlink("/sys/kernel/uevent_seqnum", "$projects/p/$name");   // it gives less than its size says, as a file does after a read error
+  $uncertain = null;
+  appdataCleanupNgComposeReferencedPaths($uncertain);
+  check("a read error in $name: uncertain", ! empty($uncertain));
+  unlink("$projects/p/$name");   // with rm, PHP would still write through the link
 }
 
 // A compose source reached through a symlink protects the real folder, and its relative binds
@@ -220,6 +227,11 @@ $child = proc_open(array(PHP_BINARY, "-r", "posix_setgid(65534); posix_setuid(65
 $said = stream_get_contents($pipes[1]);
 proc_close($child);
 check("an unreadable Compose Manager settings file: uncertain", strpos($said, "can't be read, so where its stacks are") !== false, $said);
+unlink($cmCfg);
+symlink("/sys/kernel/uevent_seqnum", $cmCfg);
+appdataCleanupNgComposeReferencedPaths($uncertain);
+check("a read error in Compose Manager's settings file: uncertain", strpos($uncertain[0] ?? "", "can't be read, so where its stacks are") !== false, json_encode($uncertain));
+unlink($cmCfg);
 wipe("/boot/config/plugins/compose.manager"); wipe($appdata);
 
 // Each stack that can't be read is named with why; with Compose Manager uninstalled, the stacks it left are ignored
