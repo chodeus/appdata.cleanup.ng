@@ -6,10 +6,10 @@ and delete them. A modernized revival of Andrew Zawadzki's (Squid) original
 
 ![Appdata Cleanup NG](screenshot/mainpage-full.png)
 
-> ⚠️ **Beta.** The core — orphan detection, delete-safety confinement, and
-> build/install — is verified on current Unraid. A few paths can only be proven
-> on hardware the author doesn't have; see [Status](#status--whats-still-being-verified).
-> **Always review the folders offered before deleting — deletion is permanent.**
+> ⚠️ **Always review the folders offered before deleting — deletion is permanent.**
+> The core — orphan detection, delete-safety confinement, and build/install — is
+> verified on current Unraid. A few paths can only be proven on hardware the
+> author doesn't have; see [Status](#status--whats-still-being-verified).
 
 ## Install
 
@@ -20,6 +20,8 @@ https://raw.githubusercontent.com/chodeus/appdata.cleanup.ng/main/plugins/appdat
 ```
 
 Then open **Settings → Cleanup Appdata**.
+
+For the beta, which gets fixes and features first, paste `https://raw.githubusercontent.com/chodeus/appdata.cleanup.ng/beta/plugins/appdata.cleanup.ng.plg` instead.
 
 ## Differences from Squid's original
 
@@ -38,11 +40,12 @@ Then open **Settings → Cleanup Appdata**.
 
 ## Status — what's still being verified
 
-This plugin is **beta**. Verified on the author's system:
+Verified on the author's system:
 
 - Orphan detection — removed-container templates **and** the optional filesystem scan
 - Delete safety — appdata-share confinement, never crossing a mount boundary, and
   a backstop that doesn't trust what the browser submits (audited and unit-tested)
+- ZFS dataset deletion — a real dataset destroyed, and one with an unmounted child dataset refused
 - Build / install / uninstall on current Unraid (6.10+/7.x)
 
 Needs real-world confirmation — the author's box can't exercise these, so **reports are welcome**:
@@ -50,9 +53,6 @@ Needs real-world confirmation — the author's box can't exercise these, so **re
 - **Non-standard appdata pools** — appdata on a secondary/custom pool. Path matching
   is unit-tested and simulated, but not yet confirmed on real hardware with a genuine
   second pool through the full scan → delete cycle.
-- **ZFS dataset deletion** — dataset detection and `zfs destroy` (with automatic `-r`)
-  are code-verified and probed non-destructively; a real dataset delete hasn't been run
-  end-to-end.
 - **Docker Compose stacks** — protection of compose-referenced appdata is tested against
   real and sample compose files; broad coverage of Compose Manager indirect files,
   `${VAR}`/`.env` resolution, and stopped (`down`) stacks wants more real setups.
