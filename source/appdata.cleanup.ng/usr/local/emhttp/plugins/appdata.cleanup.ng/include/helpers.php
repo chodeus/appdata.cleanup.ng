@@ -932,13 +932,12 @@ function appdataCleanupNgComposeFileToFollow($path) {
   return (int)@filesize($path) <= $max ? true : null;
 }
 
-# a path that holds a whole appdata root (a bind of /mnt/user, or of appdata itself): every folder under it is in use
+# a path that holds the whole appdata location (a bind of /mnt/user, or of appdata itself): it reaches every folder there
 function appdataCleanupNgCoversAppdataRoot($path) {
   $path = preg_replace('#^/mnt/user0(?=/|$)#','/mnt/user',(string)$path);
   if ( $path !== "" && trim($path,"/") === "" ) return true;   # / itself, which the path views leave out
-  foreach ( appdataCleanupNgPathViews($path) as $view ) {
-    foreach ( appdataCleanupNgAppdataRoots() as $root ) if ( appdataCleanupNgPathUnder(appdataCleanupNgCanon($root),$view) ) return true;
-  }
+  $location = appdataCleanupNgCanon(appdataCleanupNgAppdataRoots()[0]);   # not the aliases: with appdata on /mnt/disks they are another share
+  foreach ( appdataCleanupNgPathViews($path) as $view ) if ( appdataCleanupNgPathUnder($location,$view) ) return true;
   return false;
 }
 

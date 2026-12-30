@@ -216,9 +216,10 @@ case 'getOrphanAppdata':
   } else {
     echo "<div class='acng-list'>";
     # a container or stack that mounts a whole appdata root can reach every folder: say so once, not on every row
-    $rootMounters = array_unique(array_merge(appdataCleanupNgRootMounters($info),$composeRootBound));
+    $stacks = array_map(function($name) { return $name." (Compose stack)"; },$composeRootBound);
+    $rootMounters = array_merge(appdataCleanupNgRootMounters($info),$stacks);
     if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".htmlspecialchars(implode(", ",$rootMounters),ENT_QUOTES|ENT_SUBSTITUTE)." can reach every appdata folder through a whole-share mount. Check that none of these folders is theirs.</div>";
-    # badge (don't hide) a real orphan that also sits under a broad in-use bind mount, so the user is warned it may be live
+    # badge (don't hide) a real orphan under a narrower in-use bind mount, so the user is warned it may be live
     $mountedBy = function($hostDir) use ($inUseBy) {
       $by = array();   # container name -> parent-mount set that reaches this folder
       $cand = appdataCleanupNgCanon($hostDir);
@@ -327,7 +328,7 @@ case "deleteAppdata":
       continue;
     }
     # a container or stack may reference the link or its target, so both names are checked; containment is
-    # one-direction on purpose (as in the scan): a parent mount such as /mnt/user is badged there, not in-use
+    # one-direction on purpose (as in the scan): a parent mount such as /mnt/user is named there, not in-use
     $claimed = false; $live = false;
     foreach ( array_unique(array(appdataCleanupNgCanon($path),appdataCleanupNgCanon($real))) as $c ) {
       if ( appdataCleanupNgCoveredBy($c,$composeNow) ) $claimed = true;
