@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>chodeus/chodeus-ops"],
   "forkProcessing": "enabled",
+  "baseBranchPatterns": ["beta"],
   "packageRules": [
     {
       "description": "ci.yml's PHP test image comes from Docker's AWS copy, where Renovate finds no date for a tag, so the shared 7-day wait would hold its digest bump for ever. No wait in that file, where the image only runs this repository's tests: the shared rule then auto-merges the bump once CI passes.",

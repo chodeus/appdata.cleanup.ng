@@ -25,7 +25,7 @@ tmpdir="$CWD/tmp/tmp.$((RANDOM % 1000000))"
 [ -d "$SRC" ] || { echo "ERROR: source dir not found: $SRC"; exit 1; }
 [ -f "$PLG" ] || { echo "ERROR: manifest not found: $PLG"; exit 1; }
 
-# Usage: pkg_build.sh --version YYYY.MM.DD[.N] [--branch main] [--out DIR]
+# Usage: pkg_build.sh --version YYYY.MM.DD[.N] [--branch main|beta] [--out DIR]
 # The release workflow owns version numbering; local test builds pass any version explicitly.
 version=""
 branch="main"
@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$version" ] || { echo "ERROR: --version is required (e.g. --version 0000.00.00 for a test build)"; exit 1; }
-[ "$branch" = "main" ] || { echo "ERROR: this plugin only publishes from main (got '$branch')"; exit 1; }
+case "$branch" in main|beta) ;; *) echo "ERROR: this plugin only publishes from main or beta (got '$branch')"; exit 1 ;; esac
 mkdir -p "$tmpdir" "$OUT"
 OUT=$(cd "$OUT" && pwd)  # tar runs from the temp dir, so a relative --out would land there
 filename="$OUT/$PLUGIN-$version-x86_64-1.txz"
@@ -71,16 +71,19 @@ md5=$(MD5CMD "$filename")
 
 "${SED_I[@]}" "s/<!ENTITY version.*>/<!ENTITY version   \"$version\">/" "$PLG"
 "${SED_I[@]}" "s/<!ENTITY md5.*>/<!ENTITY md5       \"$md5\">/" "$PLG"
+"${SED_I[@]}" "s|&github;/[^&]*/plugins/&name;.plg|\&github;/$branch/plugins/\&name;.plg|" "$PLG"
 
 plg_version=$(grep 'ENTITY version' "$PLG" | grep -o '"[^"]*"' | tr -d '"')
 plg_md5=$(grep 'ENTITY md5' "$PLG" | grep -o '"[^"]*"' | tr -d '"')
 [ "$plg_version" = "$version" ] || { echo "ERROR: manifest version is '$plg_version', expected '$version'."; exit 1; }
 [ "$plg_md5" = "$md5" ] || { echo "ERROR: manifest md5 mismatch."; exit 1; }
+grep -q "&github;/$branch/plugins/&name;.plg" "$PLG" || { echo "ERROR: manifest pluginURL is not on $branch."; exit 1; }
 
 rm -rf "$CWD/tmp"
 
 echo "Package : $filename"
 echo "Version : $version"
+echo "Channel : $branch"
 echo "MD5     : $md5"
 echo "Files   : $filecount   Size: ${pkgsize} bytes"
 echo "Manifest updated and verified."
