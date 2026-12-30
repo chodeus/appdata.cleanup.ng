@@ -208,6 +208,8 @@ case 'getOrphanAppdata':
          . "<span class='acng-path'>".htmlspecialchars($volume['HostDir'])."</span>"
          . "<span class='acng-size'>".htmlspecialchars($sizeLabel)."</span>"
          . "</label>"
+         # the /mnt/user view, since that is what a delete acts on
+         . "<a href='#' class='acng-browse' data-path='".htmlspecialchars(str_replace("/mnt/cache/","/mnt/user/",$volume['HostDir']),ENT_QUOTES)."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
          . "<span class='acng-ignore' data-path='".$h."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
          . "</div>";
   };
@@ -385,6 +387,14 @@ case "deleteAppdata":
     break;
   }
   echo "deleted";
+  break;
+
+case "peekFile":
+  $peek = appdataCleanupNgPeek((string)($_POST['path'] ?? ""));
+  if ( $peek === null ) { echo "<div class='acng-peekinfo'>This file can't be shown: it is gone, unreadable, not a regular file, or a link to outside the appdata share.</div>"; break; }
+  echo "<div class='acng-peekinfo'>".htmlspecialchars($peek['info'])."</div>";
+  # ENT_SUBSTITUTE: text cut mid-character or not UTF-8 must not come out blank; the newline after <pre> is one HTML drops
+  if ( $peek['text'] !== null ) echo "<pre>\n".htmlspecialchars($peek['text'],ENT_QUOTES|ENT_SUBSTITUTE)."</pre>";
   break;
 
 case "captureDiagnostics":

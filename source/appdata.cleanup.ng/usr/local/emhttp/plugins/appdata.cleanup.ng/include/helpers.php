@@ -599,6 +599,23 @@ function appdataCleanupNgFormatBytes($bytes) {
   return ($i === 0 ? (string)(int)$b : number_format($b,1))." ".$units[$i];
 }
 
+# the start of a file inside appdata, for the folder tree: ['info' => one line about it, 'text' => its first 64 KiB, null
+# for a binary file]; null when it isn't a regular file there. The resolved path counts, so a link can't lead outside.
+function appdataCleanupNgPeek($path,$limit=65536) {
+  if ( ! appdataCleanupNgPathWithinAppdata($path) ) return null;
+  $real = @realpath((string)$path);
+  if ( $real === false || ! appdataCleanupNgPathWithinAppdata($real) || ! is_file($real) ) return null;
+  $text = @file_get_contents($real,false,null,0,$limit);
+  if ( $text === false ) return null;
+  $size = (int)@filesize($real);
+  $total = appdataCleanupNgFormatBytes($size);
+  $changed = " - changed ".date("Y-m-d H:i",(int)@filemtime($real));
+  if ( strpos($text,"\0") !== false ) return array("info" => "Binary file, no preview - ".$total.$changed, "text" => null);
+  if ( $size === 0 && $text === "" ) return array("info" => "Empty file".$changed, "text" => null);
+  $shown = $size > $limit ? "First ".appdataCleanupNgFormatBytes($limit)." of ".$total : $total;
+  return array("info" => $shown.$changed, "text" => $text);
+}
+
 # appdata claimed by Compose Manager stacks, incl. 'down' stacks (no container/template); indirect-aware since the real compose file may live outside the project dir
 
 # one env file line as [name, value]; null for a blank line, a comment or a line without "="

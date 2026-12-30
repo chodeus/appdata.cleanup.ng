@@ -21,6 +21,8 @@ function tr($string,$ret=false) {
 		echo $string;
 }
 ?>
+<link type="text/css" rel="stylesheet" href="<?autov('/webGui/styles/jquery.filetree.css')?>">
+<script src="<?autov('/webGui/javascript/jquery.filetree.js')?>" charset="utf-8"></script>
 <style>
 .acng-intro { margin:6px 0 10px; opacity:.95; font-size:1.05em; line-height:1.4; }
 .acng-bullets { margin:0 0 14px; padding-left:22px; opacity:.9; font-size:1em; line-height:1.5; }
@@ -44,6 +46,13 @@ function tr($string,$ret=false) {
 .acng-size { opacity:.6; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .acng-ignore { padding:0 12px; font-size:.8em; opacity:.55; cursor:pointer; white-space:nowrap; }
 .acng-ignore:hover { opacity:1; color:#c0392b; }
+.acng-browse { padding:0 12px; font-size:.8em; opacity:.55; color:inherit; white-space:nowrap; }
+.acng-browse:hover, .acng-browse:focus, .acng-browse[aria-expanded='true'] { opacity:1; }
+.acng-tree { max-height:500px; overflow:auto; padding:6px 12px 6px 40px; border-bottom:1px solid rgba(128,128,128,.15); }
+.acng-tree ul:empty::before { content:"<?tr("Empty folder")?>"; padding-left:20px; opacity:.65; }
+.acng-peek { margin:4px 0 8px; border:1px solid rgba(128,128,128,.25); border-radius:4px; }
+.acng-peekinfo { padding:4px 8px; font-size:.9em; opacity:.7; white-space:normal; }
+.acng-peek pre { max-height:260px; overflow:auto; margin:0; padding:6px 8px; border-top:1px solid rgba(128,128,128,.25); font-family:monospace; font-size:.9em; line-height:1.4; white-space:pre; }
 .acng-section { padding:8px 12px; background:rgba(230,140,0,.10); border-bottom:1px solid rgba(128,128,128,.15); font-size:.85em; font-weight:600; }
 .acng-empty { padding:14px; opacity:.7; }
 .acng-refusal { display:block; text-align:left; margin:0 0 .9em; overflow-wrap:anywhere; }
@@ -152,6 +161,23 @@ function toggleSelectAll() {
 	boxes.prop("checked", !allChecked);
 	updateDeleteButton();
 	updateSelectAllLabel();
+}
+
+// Unraid's own file tree, view only: no link to the parent folder, and a click on a file shows its start
+function browseThis(el) {
+	var row = $(el).closest(".acng-row"), tree = row.next(".acng-tree"), path = $(el).data("path");
+	$(el).attr("aria-expanded", tree.length === 0);
+	if ( tree.length ) tree.remove();
+	else $("<div class='acng-tree'></div>").insertAfter(row).on("filetreeclicked", function(e,data) { peekFile(data.li); }).fileTree({root:path, top:path, multiFolder:true});
+}
+
+function peekFile(li) {
+	var link = li.children("a"), box = li.children(".acng-peek");
+	link.attr("aria-expanded", box.length === 0);
+	if ( box.length ) { box.remove(); return; }
+	box = $("<div class='acng-peek'><div class='acng-peekinfo'><?tr("Loading")?></div></div>").appendTo(li);
+	$.post(caURL,{action:'peekFile',path:link.attr("rel"),csrf_token:csrf_token},function(data) { box.html(data); })
+		.fail(function() { box.children().text("<?tr("The file could not be read. Try again.")?>"); });
 }
 
 function ignoreThis(el) {
