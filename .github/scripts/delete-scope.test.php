@@ -171,6 +171,24 @@ foreach ( $resolves as $path => $dataset ) {
 
 check("dataset with an unreadable mount table: none", appdataCleanupNgResolveZfsDataset("/mnt/cache/appdata/app", "$bin/missing") === "");
 
+// a file preview stays inside appdata, whatever the path or link says, and reads only the start
+$app = "/mnt/user/appdata/peek"; $out = "/mnt/user/other";
+@mkdir($app, 0777, true); @mkdir($out, 0777, true); @mkdir("/mnt/user/appdata-old", 0777, true);
+file_put_contents("$app/a.yml", "port: 80\n"); file_put_contents("$app/b.db", "SQLite\0x"); file_put_contents("$app/big.log", str_repeat("x", 70000));
+file_put_contents("$app/empty", ""); file_put_contents("$out/secret", "s"); file_put_contents("/mnt/user/appdata-old/secret", "s");
+symlink("$out/secret", "$app/link"); symlink($out, "$app/dirlink"); symlink("$app/a.yml", "$app/inner"); exec("mkfifo $app/pipe");
+$peeks = array(   // path => the text shown, false for a file with none, null when refused
+  "$app/a.yml" => "port: 80\n", "$app/inner" => "port: 80\n", "$app/big.log" => str_repeat("x", 65536), "$app/b.db" => false, "$app/empty" => false,
+  "$app/link" => null, "$app/dirlink/secret" => null, "$app/../../other/secret" => null, "$out/secret" => null, "/mnt/user/appdata-old/secret" => null,
+  "$app/pipe" => null, $app => null, "$app/missing" => null, "$app/a.yml\0" => null, "" => null, "/etc/passwd" => null,
+);
+foreach ( $peeks as $path => $text ) {
+  $got = appdataCleanupNgPeek($path);
+  check("peek at '" . addcslashes($path, "\0") . "'", $text === null ? $got === null : is_array($got) && $got['text'] === ($text === false ? null : $text), substr(json_encode($got), 0, 200));
+}
+check("peek says how much is shown", strpos(appdataCleanupNgPeek("$app/big.log")['info'], "First 64.0 KiB of 68.4 KiB") === 0);
+exec("rm -r $app $out /mnt/user/appdata-old");
+
 @unlink($log); @unlink($table); @unlink($live); @unlink("$bin/empty"); @unlink("$bin/short"); @unlink("$bin/zfs"); @rmdir($bin);
 if ( $fail ) exit(1);
-echo "delete scope tests passed (" . (count($cases) + count($mounts) + count($resolves) + 6) . " cases)\n";
+echo "delete scope tests passed (" . (count($cases) + count($mounts) + count($resolves) + count($peeks) + 7) . " cases)\n";

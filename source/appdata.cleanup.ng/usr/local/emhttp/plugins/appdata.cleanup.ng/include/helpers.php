@@ -151,6 +151,12 @@ function appdataCleanupNgPathWithinAppdata($path) {
   return false;
 }
 
+# where a posted path really is; false when the path, or what it resolves to, is outside appdata or gone
+function appdataCleanupNgRealWithinAppdata($path) {
+  $real = appdataCleanupNgPathWithinAppdata($path) ? @realpath((string)$path) : false;
+  return $real !== false && appdataCleanupNgPathWithinAppdata($real) ? $real : false;
+}
+
 function appdataCleanupNgCanon($path) {
   return appdataCleanupNgViewKey(trim((string)$path));
 }
@@ -604,6 +610,63 @@ function appdataCleanupNgFormatBytes($bytes) {
   $i = 0; $b = (float)$bytes;
   while ( $b >= 1024 && $i < count($units)-1 ) { $b /= 1024; $i++; }
   return ($i === 0 ? (string)(int)$b : number_format($b,1))." ".$units[$i];
+}
+
+# a path as the page holds it and sends it back, safe in an attribute; a name that isn't UTF-8 wouldn't survive the browser as it is
+function appdataCleanupNgUrlPath($path) {
+  return str_replace("%2F","/",rawurlencode($path));
+}
+
+# one level of the tree under a row: what a delete would remove, so a link that leads out of the row's folder doesn't open.
+# Not Unraid's own listing: for a folder that is gone that shows the server's root or a script error, and it leaves entries out
+function appdataCleanupNgTreeLevel($root,$path) {
+  $note = function($text) { return "<li><span class='acng-peekinfo'>".$text."</span></li>"; };
+  $top = appdataCleanupNgRealWithinAppdata($root);
+  $dir = appdataCleanupNgPathWithinAppdata($path) ? @realpath($path) : false;
+  $names = $top !== false && $dir !== false && appdataCleanupNgTreeHolds($top,$dir) ? @scandir($dir) : false;
+  if ( $names === false ) return $note("This folder is gone or can't be read. Reload the page.");
+  $names = array_diff($names,array(".",".."));
+  if ( ! $names ) return $note("This folder is empty");
+  natcasesort($names);
+  $folders = $files = "";
+  foreach ( $names as $name ) {
+    if ( is_dir($dir."/".$name) ) $folders .= "<li class='directory collapsed'>".appdataCleanupNgTreeItem($top,$dir,$name,$path)."</li>";
+    else $files .= "<li class='file ext_".preg_replace('/[^a-z0-9]/','',strtolower(pathinfo($name,PATHINFO_EXTENSION)))."'>".appdataCleanupNgTreeItem($top,$dir,$name,$path)."</li>";
+  }
+  return $folders.$files;
+}
+
+# true when the resolved path $real is in the row's folder $top, by whichever of its /mnt paths each is named
+function appdataCleanupNgTreeHolds($top,$real) {
+  $view = function($path) { return appdataCleanupNgUser0AsUser(appdataCleanupNgViewKey($path)); };
+  return appdataCleanupNgPathUnder($view($real),$view($top));
+}
+
+# an entry's name, as a link that opens it; one that leads out of the row's folder doesn't open, and says what stays
+function appdataCleanupNgTreeItem($top,$dir,$name,$path) {
+  $html = function($text) { return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE); };
+  $at = $dir."/".$name;
+  $folder = is_dir($at);
+  $target = is_link($at) && ( $folder || is_file($at) ) ? @realpath($at) : false;
+  if ( $target === false || appdataCleanupNgTreeHolds($top,$target) ) return "<a href='#' rel='".appdataCleanupNgUrlPath(rtrim($path,"/")."/".$name).( $folder ? "/" : "" )."'>".$html($name)."</a>";
+  $stays = $folder ? "the files in ".$html($target)." stay" : $html($target)." stays";
+  return "<span class='acng-link'>".$html($name)." <span>(a link: ".$stays.")</span></span>";
+}
+
+# the start of a file inside appdata, for the folder tree: ['info' => one line about it, 'text' => its first 64 KiB, null for
+# a binary or empty file]; null when it isn't a regular file there. The resolved path counts, so a link can't lead outside.
+function appdataCleanupNgPeek($path,$limit=65536) {
+  $real = appdataCleanupNgRealWithinAppdata($path);
+  if ( $real === false || ! is_file($real) ) return null;
+  $text = @file_get_contents($real,false,null,0,$limit);
+  if ( $text === false ) return null;
+  $size = (int)@filesize($real);
+  $total = appdataCleanupNgFormatBytes($size);
+  $changed = " - changed ".date("Y-m-d H:i",(int)@filemtime($real));
+  if ( strpos($text,"\0") !== false ) return array("info" => "Binary file, no preview - ".$total.$changed, "text" => null);
+  if ( $size === 0 && $text === "" ) return array("info" => "Empty file".$changed, "text" => null);
+  $shown = $size > $limit ? "First ".appdataCleanupNgFormatBytes($limit)." of ".$total : $total;
+  return array("info" => $shown.$changed, "text" => $text);
 }
 
 # appdata claimed by Compose Manager stacks, incl. 'down' stacks (no container/template); indirect-aware since the real compose file may live outside the project dir

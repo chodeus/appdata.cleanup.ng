@@ -1,5 +1,5 @@
 <?php
-// Stale templates, folder sizes, the scan's list and what a delete refuses. It writes the paths below, so run it only in a throwaway container:
+// Stale templates, folder sizes, the scan's list, what a delete refuses, the folder tree and a file's preview. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
 acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
@@ -114,11 +114,11 @@ copy($ca, "$plugins/community.applications/include/helpers.php");
 symlink(dirname($helpers, 2), "$plugins/appdata.cleanup.ng");
 @mkdir("/var/lib/docker/tmp", 0755, true);   // Docker running
 // what the page gets back for a post, with these containers installed (name => its one mapping)
-function post($fields, $binds) {
+function post($fields, $binds, $script = "exec.php") {
   $containers = array();
   foreach ( $binds as $name => $bind ) $containers[] = array("Name" => $name, "Volumes" => array($bind));
-  $env = array("PATH" => getenv("PATH"), "ACNG_CONTAINERS" => json_encode($containers), "ACNG_POST" => json_encode($fields));
-  $code = '$_POST = json_decode(getenv("ACNG_POST"), true); require "/usr/local/emhttp/plugins/appdata.cleanup.ng/include/exec.php";';
+  $env = array("PATH" => getenv("PATH"), "ACNG_CONTAINERS" => json_encode($containers), "ACNG_POST" => json_encode($fields), "ACNG_SCRIPT" => $script);
+  $code = '$_POST = json_decode(getenv("ACNG_POST"), true); require "/usr/local/emhttp/plugins/appdata.cleanup.ng/include/" . getenv("ACNG_SCRIPT");';
   $child = proc_open(array(PHP_BINARY, "-r", $code), array(1 => array("pipe", "w")), $pipes, null, $env);
   $reply = stream_get_contents($pipes[1]);
   proc_close($child);
@@ -207,5 +207,87 @@ foreach ( array($A, "/mnt/cache/appdata") as $view ) {
   }
 }
 
+// The tree under a row, through the real tree.php: each item's attributes, its link and its text, or the one note
+put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$A/\"\n");
+$tree = function($dir, $root = null) use ($A) {
+  $dom = new DOMDocument();
+  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("root" => rawurlencode($root ?? "$A/tree"), "dir" => rawurlencode($dir)), array(), "tree.php"));
+  $items = array();
+  foreach ( $dom->getElementsByTagName("li") as $li ) {
+    $item = array();
+    foreach ( array_merge(array($li), iterator_to_array($li->getElementsByTagName("a"), false)) as $node ) foreach ( $node->attributes as $attribute ) $item[] = $attribute->name . "=" . $attribute->value;
+    $items[] = implode(" ", array_merge($item, array($li->textContent)));
+  }
+  return $items;
+};
+$odd = "x.' onmouseover='alert(1)";   // a container picks its own file names
+foreach ( array("app10", "App2", ".Recycle.Bin") as $folder ) @mkdir("$A/tree/$folder", 0755, true);
+foreach ( array("App2/a.log", "b.YML", "<b>", $odd) as $file ) put("$A/tree/$file", "x");
+foreach ( array("/mnt/user/other/<i>/film.mkv", "/mnt/tank/appdata/tree/App2/a.log", "/mnt/user0/appdata/tree/App2/a.log") as $file ) put($file, "x");
+$links = array("array" => "/mnt/user0/appdata/tree/App2", "Dead.log" => "missing", "film" => "/mnt/user/other/<i>/film.mkv", "in" => "App2", "null" => "/dev/null",
+  "out" => "../../other/<i>", "pool" => "/mnt/tank/appdata/tree/App2", "<u>" => "../treehouse");
+@mkdir("$A/treehouse", 0755);
+foreach ( $links as $link => $target ) symlink($target, "$A/tree/$link");
+$row = function($class, $name) use ($A) { return "class=$class href=# rel=" . implode("/", array_map("rawurlencode", explode("/", "$A/tree/$name"))) . " " . basename($name); };
+$dir = "directory collapsed";
+$items = $tree("$A/tree");
+$expected = array($row($dir, ".Recycle.Bin/"), "class=$dir <u> (a link: the files in $A/treehouse stay)", $row($dir, "App2/"), $row($dir, "app10/"), $row($dir, "array/"), $row($dir, "in/"),
+  "class=$dir out (a link: the files in /mnt/user/other/<i> stay)", $row($dir, "pool/"),
+  $row("file ext_", "<b>"), $row("file ext_yml", "b.YML"), $row("file ext_log", "Dead.log"), "class=file ext_ film (a link: /mnt/user/other/<i>/film.mkv stays)",
+  $row("file ext_", "null"), $row("file ext_onmouseoveralert1", $odd));
+check("tree: every entry of the folder, folders first, names only as text; a link to a file or folder outside it names what stays and can't be opened", $items === $expected, json_encode($items));
+foreach ( array("App2", "in", "pool", "array") as $name ) {
+  $items = $tree("$A/tree/$name/");
+  check("tree: $name opens", $items === array($row("file ext_log", "$name/a.log")), json_encode($items));
+}
+// A name that isn't UTF-8 opens too, from the page's own link to it: the browser can't hold it as it is
+put("$A/tree/App2/caf\xE9/m\xFCsli.txt", "found");
+$item = $tree("$A/tree/App2/")[0];
+$items = $tree(rawurldecode(preg_match('/ rel=(\S+) /', $item, $m) ? $m[1] : ""));
+$reply = post(array("action" => "peekFile", "path" => preg_match('/ rel=(\S+) /', $items[0], $m) ? $m[1] : ""), array());
+check("tree: a folder and a file whose names aren't UTF-8 open", substr($items[0], -12) === " m\u{FFFD}sli.txt" && strpos($reply, "found</pre>") !== false, json_encode($items) . $reply);
+wipe("$A/tree/App2/caf\xE9");
+$gone = array("This folder is gone or can't be read. Reload the page.");
+$notes = array("$A/tree/app10/" => array("This folder is empty"), "$A/tree/missing/" => $gone, "$A/tree/b.YML" => $gone, "$A/tree/out/" => $gone, "$A/treehouse" => $gone,
+  "$A/tree/App2/\0" => $gone, "$A/tree/../../other" => $gone, "/mnt/user/other" => $gone, "/" => $gone, "" => $gone);
+foreach ( $notes as $dir => $note ) {
+  $items = $tree($dir);
+  check("tree: '" . addcslashes($dir, "\0") . "' shows only a note", $items === $note, json_encode($items));
+}
+foreach ( array("/mnt/user", "$A/tree/out") as $top ) {
+  $items = $tree("$A/tree/out/", $top);
+  check("tree: a row outside appdata, or a link to there ($top), shows nothing of it", $items === $gone, json_encode($items));
+}
+
+// A file's preview, through the real exec.php: what a file holds shows as text, and a refused one shows only the reason
+$peek = function($name, $body = null) use ($A) {   // each innermost element of the reply with its text
+  if ( $body !== null ) {
+    put("$A/tree/$name", $body);
+    touch("$A/tree/$name", gmmktime(8, 5, 0, 1, 2, 2026));
+  }
+  $dom = new DOMDocument();
+  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("action" => "peekFile", "path" => rawurlencode("$A/tree/$name")), array()));
+  $parts = array();
+  foreach ( (new DOMXPath($dom))->query("//body//*[not(*)]") as $part ) $parts[] = $part->nodeName . ": " . $part->textContent;
+  return $parts;
+};
+$changed = "span: changed 2026-01-02 08:05";
+$parts = $peek("page.html", "\n<script>alert(1)</script> & <b title='x'>caf\xE9</b>\n");
+check("preview: a text file shows as text, markup and all", $parts === array("span: 51 B", $changed, "pre: \n\n<script>alert(1)</script> & <b title='x'>caf\u{FFFD}</b>\n"), json_encode($parts));   // a browser drops the first newline in a <pre>
+$parts = $peek("app.db", "SQLite\0<b>x</b>");
+check("preview: a binary file shows no content", $parts === array("span: Binary file, no preview", "span: 15 B", $changed), json_encode($parts));
+$parts = $peek("blank.log", "");
+check("preview: an empty file says so", $parts === array("span: Empty file", $changed), json_encode($parts));
+foreach ( array("film", "out/film.mkv", "out", "in", "Dead.log", "null") as $name ) {
+  $parts = $peek($name);
+  check("preview: '$name', a link to a file outside appdata, to a folder, to a device or to nothing, is refused", $parts === array("div: This file can't be shown."), json_encode($parts));
+}
+
+// A delete takes a link and leaves what it points to; a hard link's file stays under its other name
+link("/mnt/user/other/<i>/film.mkv", "$A/tree/hardlink.mkv");
+$reply = post(array("action" => "deleteAppdata", "paths" => array("$A/tree")), $media);
+clearstatcache();
+check("delete: a folder goes with its links, not what they point to", $reply === "deleted" && ! file_exists("$A/tree") && @file_get_contents("/mnt/user/other/<i>/film.mkv") === "x" && is_dir("$A/treehouse"), $reply);
+
 if ( $fail ) exit(1);
-echo "stale template, folder size, scan list and delete tests passed\n";
+echo "stale template, folder size, scan list, delete, tree and preview tests passed\n";

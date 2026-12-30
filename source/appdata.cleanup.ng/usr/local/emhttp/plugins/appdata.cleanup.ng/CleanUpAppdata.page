@@ -21,6 +21,8 @@ function tr($string,$ret=false) {
 		echo $string;
 }
 ?>
+<link type="text/css" rel="stylesheet" href="<?autov('/webGui/styles/jquery.filetree.css')?>">
+<script src="<?autov('/webGui/javascript/jquery.filetree.js')?>" charset="utf-8"></script>
 <style>
 .acng-intro { margin:6px 0 10px; opacity:.95; font-size:1.05em; line-height:1.4; }
 .acng-bullets { margin:0 0 14px; padding-left:22px; opacity:.9; font-size:1em; line-height:1.5; }
@@ -35,15 +37,25 @@ function tr($string,$ret=false) {
 .acng-fsopt { font-size:.9em; opacity:.85; }
 .acng-list { margin:10px 0; border:1px solid rgba(128,128,128,.2); border-radius:6px; overflow:hidden; }
 .acng-row { display:flex; align-items:center; border-bottom:1px solid rgba(128,128,128,.15); }
-.acng-row:last-child { border-bottom:0; }
+.acng-row:last-child, .acng-tree:last-child { border-bottom:0; }
+.acng-row:has(+ .acng-tree) { border-bottom-color:transparent; background:rgba(128,128,128,.06); }
 .acng-row:hover { background:rgba(128,128,128,.08); }
 .acng-rowmain { display:flex; align-items:center; padding:7px 12px; flex:1; cursor:pointer; min-width:0; }
 .acng-rowmain > * + * { margin-left:12px; }
-.acng-app { font-weight:600; min-width:150px; }
-.acng-path { flex:1; opacity:.65; font-family:monospace; font-size:.88em; word-break:break-all; }
+.acng-app { flex:0 0 220px; font-weight:600; overflow-wrap:anywhere; }
+.acng-path { flex:1; opacity:.65; font-family:monospace; font-size:.88em; overflow-wrap:anywhere; }
 .acng-size { opacity:.6; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .acng-ignore { padding:0 12px; font-size:.8em; opacity:.55; cursor:pointer; white-space:nowrap; }
 .acng-ignore:hover { opacity:1; color:#c0392b; }
+.acng-browse { padding:0 12px; font-size:.8em; opacity:.55; color:inherit; white-space:nowrap; }
+.acng-browse:hover, .acng-browse:focus, .acng-browse[aria-expanded='true'] { opacity:1; }
+.acng-tree { max-height:500px; overflow:auto; padding:2px 12px 8px 47px; border-bottom:1px solid rgba(128,128,128,.15); background:rgba(128,128,128,.06); }
+.acng-link { padding:0 2px; white-space:normal; overflow-wrap:anywhere; }
+.acng-link span { opacity:.65; }
+.acng-peek { margin:0 2px 8px; }
+.acng-peekinfo { font-size:.9em; opacity:.65; white-space:normal; }
+.acng-peekinfo span { white-space:nowrap; }
+.acng-peek pre { max-height:260px; overflow:auto; margin:4px 0 0; padding:8px 10px; border:0; border-radius:4px; background:rgba(128,128,128,.12); font-family:monospace; font-size:.9em; line-height:1.4; white-space:pre; }
 .acng-section { padding:8px 12px; background:rgba(230,140,0,.10); border-bottom:1px solid rgba(128,128,128,.15); font-size:.85em; font-weight:600; }
 .acng-empty { padding:14px; opacity:.7; }
 .acng-refusal { display:block; text-align:left; margin:0 0 .9em; overflow-wrap:anywhere; }
@@ -62,11 +74,11 @@ function tr($string,$ret=false) {
 .acng-sub { font-weight:600; font-size:.85em; opacity:.7; margin-bottom:6px; }
 .acng-irow { display:flex; align-items:center; padding:3px 0; }
 .acng-irow > * + * { margin-left:12px; }
-.acng-ipath { flex:1; opacity:.6; font-family:monospace; font-size:.85em; word-break:break-all; }
+.acng-ipath { flex:1; opacity:.6; font-family:monospace; font-size:.85em; overflow-wrap:anywhere; }
 .acng-unignore { font-size:.8em; opacity:.6; cursor:pointer; white-space:nowrap; }
 .acng-unignore:hover { opacity:1; color:#3498db; }
 .acng-templates { margin:12px 0; padding:8px 12px; border:1px dashed rgba(230,140,0,.4); border-radius:6px; }
-.acng-tname { font-weight:600; min-width:150px; }
+.acng-tname { flex:0 0 220px; font-weight:600; overflow-wrap:anywhere; }
 .acng-danger { padding:.7rem 1rem; border:1px solid rgba(204,0,0,.4); border-radius:6px; background:rgba(204,0,0,.08); margin:14px 0; }
 .acng-danger-label { font-weight:600; color:rgba(255,80,80,.9); margin-bottom:8px; }
 .acng-zfs-opt { display:block; margin-bottom:8px; font-size:.9em; opacity:.85; }
@@ -74,6 +86,21 @@ function tr($string,$ret=false) {
 #deleteButton:not(:disabled):hover { background:#b92828; }
 input[type='button'].acng-tpl-delete { background:#a02020; color:#fff; border-color:#7a1818; }
 input[type='button'].acng-tpl-delete:hover { background:#b92828; }
+/* narrow screens (Unraid's own breakpoint): the path and the links go on lines of their own */
+@media (max-width:767px) {
+.acng-list, .acng-ignored, .acng-templates { text-align:left; }
+.acng-row { flex-wrap:wrap; }
+.acng-rowmain { flex-basis:100%; flex-wrap:wrap; align-items:baseline; padding-bottom:2px; }
+.acng-app, .acng-tname { flex:1; min-width:0; }
+.acng-app { display:flex; flex-wrap:wrap; align-items:center; column-gap:8px; }
+.acng-path, .acng-rowmain .acng-ipath { order:1; flex-basis:100%; margin-left:35px; }
+.acng-row > .acng-browse { margin-left:35px; }
+.acng-browse, .acng-ignore, .acng-unignore { padding-top:6px; padding-bottom:9px; font-size:.9em; opacity:.75; }
+.acng-fsopt, .acng-zfs-opt { padding-left:26px; }
+.acng-fsopt > input, .acng-zfs-opt > input { margin-left:-22px; }
+.acng-app > span, .acng-zfs-opt > .acng-zfs { margin-left:0; }
+#acng-tip { box-sizing:border-box; max-width:min(480px,100vw - 16px); }
+}
 </style>
 <script>
 var caURL = "/plugins/appdata.cleanup.ng/include/exec.php";
@@ -152,6 +179,23 @@ function toggleSelectAll() {
 	boxes.prop("checked", !allChecked);
 	updateDeleteButton();
 	updateSelectAllLabel();
+}
+
+// Unraid's file tree widget on the plugin's own listing, view only: a click on a file shows its start
+function browseThis(el) {
+	var row = $(el).closest(".acng-row"), tree = row.next(".acng-tree"), path = $(el).data("path");
+	$(el).attr("aria-expanded", tree.length === 0);
+	if ( tree.length ) tree.remove();
+	else $("<div class='acng-tree'></div>").insertAfter(row).on("filetreeclicked", function(e,data) { peekFile(data.li); }).fileTree({root:path, top:path, multiFolder:true, script:"/plugins/appdata.cleanup.ng/include/tree.php"});
+}
+
+function peekFile(li) {
+	var link = li.children("a"), box = li.children(".acng-peek");
+	link.attr("aria-expanded", box.length === 0);
+	if ( box.length ) { box.remove(); return; }
+	box = $("<div class='acng-peek'><div class='acng-peekinfo'><?tr("Loading")?></div></div>").appendTo(li);
+	$.post(caURL,{action:'peekFile',path:link.attr("rel"),csrf_token:csrf_token},function(data) { box.html(data); })
+		.fail(function() { box.children().text("<?tr("The file could not be read. Try again.")?>"); });
 }
 
 function ignoreThis(el) {
