@@ -599,8 +599,29 @@ function appdataCleanupNgFormatBytes($bytes) {
   return ($i === 0 ? (string)(int)$b : number_format($b,1))." ".$units[$i];
 }
 
-# the start of a file inside appdata, for the folder tree: ['info' => one line about it, 'text' => its first 64 KiB, null
-# for a binary file]; null when it isn't a regular file there. The resolved path counts, so a link can't lead outside.
+# one level of the tree under a row: what a delete would remove, so a link counts as a file and doesn't open as a folder.
+# Not Unraid's own listing: that shows the server's root for a folder that is gone, and leaves entries out
+function appdataCleanupNgTreeLevel($root,$path) {
+  $html = function($text) { return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE); };
+  $note = function($text) { return "<li><span class='acng-peekinfo'>".$text."</span></li>"; };
+  $top = appdataCleanupNgPathWithinAppdata($root) ? @realpath($root) : false;
+  $dir = appdataCleanupNgPathWithinAppdata($path) ? @realpath($path) : false;
+  $names = $top !== false && $dir !== false && appdataCleanupNgPathUnder($dir,$top) ? @scandir($dir) : false;
+  if ( $names === false ) return $note("This folder is gone or can't be read. Reload the page.");
+  $names = array_diff($names,array(".",".."));
+  if ( ! $names ) return $note("This folder is empty");
+  natcasesort($names);
+  $folders = $files = "";
+  foreach ( $names as $name ) {
+    $item = "<a href='#' rel='".$html(rtrim($path,"/")."/".$name);
+    if ( is_dir($dir."/".$name) && ! is_link($dir."/".$name) ) $folders .= "<li class='directory collapsed'>".$item."/'>".$html($name)."</a></li>";
+    else $files .= "<li class='file ext_".preg_replace('/[^a-z0-9]/','',strtolower(pathinfo($name,PATHINFO_EXTENSION)))."'>".$item."'>".$html($name)."</a></li>";
+  }
+  return $folders.$files;
+}
+
+# the start of a file inside appdata, for the folder tree: ['info' => one line about it, 'text' => its first 64 KiB, null for
+# a binary or empty file]; null when it isn't a regular file there. The resolved path counts, so a link can't lead outside.
 function appdataCleanupNgPeek($path,$limit=65536) {
   if ( ! appdataCleanupNgPathWithinAppdata($path) ) return null;
   $real = @realpath((string)$path);

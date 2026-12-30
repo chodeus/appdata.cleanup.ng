@@ -42,7 +42,7 @@ function tr($string,$ret=false) {
 .acng-row:hover { background:rgba(128,128,128,.08); }
 .acng-rowmain { display:flex; align-items:center; padding:7px 12px; flex:1; cursor:pointer; min-width:0; }
 .acng-rowmain > * + * { margin-left:12px; }
-.acng-app { flex:0 0 220px; font-weight:600; }
+.acng-app { flex:0 0 220px; font-weight:600; overflow-wrap:anywhere; }
 .acng-path { flex:1; opacity:.65; font-family:monospace; font-size:.88em; overflow-wrap:anywhere; }
 .acng-size { opacity:.6; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .acng-ignore { padding:0 12px; font-size:.8em; opacity:.55; cursor:pointer; white-space:nowrap; }
@@ -50,7 +50,6 @@ function tr($string,$ret=false) {
 .acng-browse { padding:0 12px; font-size:.8em; opacity:.55; color:inherit; white-space:nowrap; }
 .acng-browse:hover, .acng-browse:focus, .acng-browse[aria-expanded='true'] { opacity:1; }
 .acng-tree { max-height:500px; overflow:auto; padding:2px 12px 8px 47px; border-bottom:1px solid rgba(128,128,128,.15); background:rgba(128,128,128,.06); }
-.acng-tree ul:empty::before { content:"<?tr("Empty folder")?>"; padding-left:20px; opacity:.65; }
 .acng-peek { margin:0 2px 8px; }
 .acng-peekinfo { font-size:.9em; opacity:.65; white-space:normal; }
 .acng-peekinfo span { white-space:nowrap; }
@@ -77,7 +76,7 @@ function tr($string,$ret=false) {
 .acng-unignore { font-size:.8em; opacity:.6; cursor:pointer; white-space:nowrap; }
 .acng-unignore:hover { opacity:1; color:#3498db; }
 .acng-templates { margin:12px 0; padding:8px 12px; border:1px dashed rgba(230,140,0,.4); border-radius:6px; }
-.acng-tname { flex:0 0 220px; font-weight:600; }
+.acng-tname { flex:0 0 220px; font-weight:600; overflow-wrap:anywhere; }
 .acng-danger { padding:.7rem 1rem; border:1px solid rgba(204,0,0,.4); border-radius:6px; background:rgba(204,0,0,.08); margin:14px 0; }
 .acng-danger-label { font-weight:600; color:rgba(255,80,80,.9); margin-bottom:8px; }
 .acng-zfs-opt { display:block; margin-bottom:8px; font-size:.9em; opacity:.85; }
@@ -180,12 +179,12 @@ function toggleSelectAll() {
 	updateSelectAllLabel();
 }
 
-// Unraid's own file tree, view only: no link to the parent folder, and a click on a file shows its start
+// Unraid's file tree widget on the plugin's own listing, view only: a click on a file shows its start
 function browseThis(el) {
 	var row = $(el).closest(".acng-row"), tree = row.next(".acng-tree"), path = $(el).data("path");
 	$(el).attr("aria-expanded", tree.length === 0);
 	if ( tree.length ) tree.remove();
-	else $("<div class='acng-tree'></div>").insertAfter(row).on("filetreeclicked", function(e,data) { peekFile(data.li); }).fileTree({root:path, top:path, multiFolder:true});
+	else $("<div class='acng-tree'></div>").insertAfter(row).on("filetreeclicked", function(e,data) { peekFile(data.li); }).fileTree({root:path, top:path, multiFolder:true, script:"/plugins/appdata.cleanup.ng/include/tree.php"});
 }
 
 function peekFile(li) {
