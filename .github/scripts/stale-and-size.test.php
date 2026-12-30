@@ -247,8 +247,10 @@ foreach ( $notes as $dir => $note ) {
   $items = $tree($dir);
   check("tree: '" . addcslashes($dir, "\0") . "' shows only a note", $items === $note, json_encode($items));
 }
-$items = $tree("$A/tree/out/", "/mnt/user");
-check("tree: a row outside appdata shows nothing of it", $items === $gone, json_encode($items));
+foreach ( array("/mnt/user", "$A/tree/out") as $top ) {
+  $items = $tree("$A/tree/out/", $top);
+  check("tree: a row outside appdata, or a link to there ($top), shows nothing of it", $items === $gone, json_encode($items));
+}
 
 // A file's preview, through the real exec.php: what a file holds shows as text, and a refused one shows only the reason
 $peek = function($name, $body = null) use ($A) {   // each innermost element of the reply with its text

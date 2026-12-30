@@ -151,6 +151,12 @@ function appdataCleanupNgPathWithinAppdata($path) {
   return false;
 }
 
+# where a posted path really is; false when the path, or what it resolves to, is outside appdata or gone
+function appdataCleanupNgRealWithinAppdata($path) {
+  $real = appdataCleanupNgPathWithinAppdata($path) ? @realpath((string)$path) : false;
+  return $real !== false && appdataCleanupNgPathWithinAppdata($real) ? $real : false;
+}
+
 function appdataCleanupNgCanon($path) {
   return appdataCleanupNgViewKey(trim((string)$path));
 }
@@ -610,7 +616,7 @@ function appdataCleanupNgFormatBytes($bytes) {
 # Not Unraid's own listing: for a folder that is gone that shows the server's root or a script error, and it leaves entries out
 function appdataCleanupNgTreeLevel($root,$path) {
   $note = function($text) { return "<li><span class='acng-peekinfo'>".$text."</span></li>"; };
-  $top = appdataCleanupNgPathWithinAppdata($root) ? @realpath($root) : false;
+  $top = appdataCleanupNgRealWithinAppdata($root);
   $dir = appdataCleanupNgPathWithinAppdata($path) ? @realpath($path) : false;
   $names = $top !== false && $dir !== false && appdataCleanupNgTreeHolds($top,$dir) ? @scandir($dir) : false;
   if ( $names === false ) return $note("This folder is gone or can't be read. Reload the page.");
@@ -645,9 +651,8 @@ function appdataCleanupNgTreeItem($top,$dir,$name,$path) {
 # the start of a file inside appdata, for the folder tree: ['info' => one line about it, 'text' => its first 64 KiB, null for
 # a binary or empty file]; null when it isn't a regular file there. The resolved path counts, so a link can't lead outside.
 function appdataCleanupNgPeek($path,$limit=65536) {
-  if ( ! appdataCleanupNgPathWithinAppdata($path) ) return null;
-  $real = @realpath((string)$path);
-  if ( $real === false || ! appdataCleanupNgPathWithinAppdata($real) || ! is_file($real) ) return null;
+  $real = appdataCleanupNgRealWithinAppdata($path);
+  if ( $real === false || ! is_file($real) ) return null;
   $text = @file_get_contents($real,false,null,0,$limit);
   if ( $text === false ) return null;
   $size = (int)@filesize($real);
