@@ -392,7 +392,7 @@ case "deleteAppdata":
 case "peekFile":
   $peek = appdataCleanupNgPeek((string)($_POST['path'] ?? ""));
   if ( $peek === null ) { echo "<div class='acng-peekinfo'>This file can't be shown: it is gone, unreadable, not a regular file, or a link to outside the appdata share.</div>"; break; }
-  echo "<div class='acng-peekinfo'>".htmlspecialchars($peek['info'])."</div>";
+  echo "<div class='acng-peekinfo'><span>".str_replace(" - ","</span> - <span>",htmlspecialchars($peek['info']))."</span></div>";   # a narrow screen wraps between the facts, not inside the date
   # ENT_SUBSTITUTE: text cut mid-character or not UTF-8 must not come out blank; the newline after <pre> is one HTML drops
   if ( $peek['text'] !== null ) echo "<pre>\n".htmlspecialchars($peek['text'],ENT_QUOTES|ENT_SUBSTITUTE)."</pre>";
   break;
