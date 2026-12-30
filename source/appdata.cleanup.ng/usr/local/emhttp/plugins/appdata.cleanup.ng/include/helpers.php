@@ -606,25 +606,40 @@ function appdataCleanupNgFormatBytes($bytes) {
   return ($i === 0 ? (string)(int)$b : number_format($b,1))." ".$units[$i];
 }
 
-# one level of the tree under a row: what a delete would remove, so a link counts as a file and doesn't open as a folder.
-# Not Unraid's own listing: that shows the server's root for a folder that is gone, and leaves entries out
+# one level of the tree under a row: what a delete would remove, so a link that leads out of the row's folder doesn't open.
+# Not Unraid's own listing: for a folder that is gone that shows the server's root or a script error, and it leaves entries out
 function appdataCleanupNgTreeLevel($root,$path) {
-  $html = function($text) { return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE); };
   $note = function($text) { return "<li><span class='acng-peekinfo'>".$text."</span></li>"; };
   $top = appdataCleanupNgPathWithinAppdata($root) ? @realpath($root) : false;
   $dir = appdataCleanupNgPathWithinAppdata($path) ? @realpath($path) : false;
-  $names = $top !== false && $dir !== false && appdataCleanupNgPathUnder($dir,$top) ? @scandir($dir) : false;
+  $names = $top !== false && $dir !== false && appdataCleanupNgTreeHolds($top,$dir) ? @scandir($dir) : false;
   if ( $names === false ) return $note("This folder is gone or can't be read. Reload the page.");
   $names = array_diff($names,array(".",".."));
   if ( ! $names ) return $note("This folder is empty");
   natcasesort($names);
   $folders = $files = "";
   foreach ( $names as $name ) {
-    $item = "<a href='#' rel='".$html(rtrim($path,"/")."/".$name);
-    if ( is_dir($dir."/".$name) && ! is_link($dir."/".$name) ) $folders .= "<li class='directory collapsed'>".$item."/'>".$html($name)."</a></li>";
-    else $files .= "<li class='file ext_".preg_replace('/[^a-z0-9]/','',strtolower(pathinfo($name,PATHINFO_EXTENSION)))."'>".$item."'>".$html($name)."</a></li>";
+    if ( is_dir($dir."/".$name) ) $folders .= "<li class='directory collapsed'>".appdataCleanupNgTreeItem($top,$dir,$name,$path)."</li>";
+    else $files .= "<li class='file ext_".preg_replace('/[^a-z0-9]/','',strtolower(pathinfo($name,PATHINFO_EXTENSION)))."'>".appdataCleanupNgTreeItem($top,$dir,$name,$path)."</li>";
   }
   return $folders.$files;
+}
+
+# true when the resolved path $real is in the row's folder $top, by whichever of its /mnt paths each is named
+function appdataCleanupNgTreeHolds($top,$real) {
+  $view = function($path) { return appdataCleanupNgUser0AsUser(appdataCleanupNgViewKey($path)); };
+  return appdataCleanupNgPathUnder($view($real),$view($top));
+}
+
+# an entry's name, as a link that opens it; one that leads out of the row's folder doesn't open, and says what stays
+function appdataCleanupNgTreeItem($top,$dir,$name,$path) {
+  $html = function($text) { return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE); };
+  $at = $dir."/".$name;
+  $folder = is_dir($at);
+  $target = is_link($at) && ( $folder || is_file($at) ) ? @realpath($at) : false;
+  if ( $target === false || appdataCleanupNgTreeHolds($top,$target) ) return "<a href='#' rel='".$html(rtrim($path,"/")."/".$name).( $folder ? "/" : "" )."'>".$html($name)."</a>";
+  $stays = $folder ? "the files in ".$html($target)." stay" : $html($target)." stays";
+  return "<span class='acng-link'>".$html($name)." <span>(a link: ".$stays.")</span></span>";
 }
 
 # the start of a file inside appdata, for the folder tree: ['info' => one line about it, 'text' => its first 64 KiB, null for
