@@ -1,8 +1,8 @@
 <?php
-// Stale templates, folder sizes and the scan's list. It writes the paths below, so run it only in a throwaway container:
+// Stale templates, folder sizes, the scan's list and what a delete refuses. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -107,16 +107,21 @@ put("$plugins/dynamix.docker.manager/include/DockerClient.php", '<?php class Doc
 copy($ca, "$plugins/community.applications/include/helpers.php");
 symlink(dirname($helpers, 2), "$plugins/appdata.cleanup.ng");
 @mkdir("/var/lib/docker/tmp", 0755, true);   // Docker running
-// the list as the page shows it: each warning line, and each folder with the containers its "in use by mount" badge names
-function scan($binds, $fsscan = "no") {
+// what the page gets back for a post, with these containers installed (name => its one mapping)
+function post($fields, $binds) {
   $containers = array();
   foreach ( $binds as $name => $bind ) $containers[] = array("Name" => $name, "Volumes" => array($bind));
-  $env = array("PATH" => getenv("PATH"), "ACNG_CONTAINERS" => json_encode($containers), "ACNG_FSSCAN" => $fsscan);
-  $code = '$_POST = array("action" => "getOrphanAppdata", "fsscan" => getenv("ACNG_FSSCAN")); require "/usr/local/emhttp/plugins/appdata.cleanup.ng/include/exec.php";';
+  $env = array("PATH" => getenv("PATH"), "ACNG_CONTAINERS" => json_encode($containers), "ACNG_POST" => json_encode($fields));
+  $code = '$_POST = json_decode(getenv("ACNG_POST"), true); require "/usr/local/emhttp/plugins/appdata.cleanup.ng/include/exec.php";';
   $child = proc_open(array(PHP_BINARY, "-r", $code), array(1 => array("pipe", "w")), $pipes, null, $env);
-  $dom = new DOMDocument();
-  @$dom->loadHTML('<?xml encoding="utf-8"?>' . stream_get_contents($pipes[1]));
+  $reply = stream_get_contents($pipes[1]);
   proc_close($child);
+  return $reply;
+}
+// the list as the page shows it: each warning line, and each folder with the containers its "in use by mount" badge names
+function scan($binds, $fsscan = "no") {
+  $dom = new DOMDocument();
+  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post(array("action" => "getOrphanAppdata", "fsscan" => $fsscan), $binds));
   $page = new DOMXPath($dom);
   $list = array();
   foreach ( $page->query("//div[@class='acng-section' or @class='acng-row']") as $item ) {
@@ -140,6 +145,24 @@ check("scan: a whole-share mount is named once above the rows and in no badge", 
 $list = scan($media + array("FileZilla" => "/mnt/user:/data"), "yes");
 $unsaved = array("\u{26A0} No saved template \u{2014} found by filesystem scan. Verify carefully before deleting.", "$A/nosaved");
 check("scan: still once with the filesystem scan on", $list === array_merge(array($reach("FileZilla")), $rows, $unsaved), json_encode($list));
+// /mnt/user0 is the same share without its pools: a container that maps a folder through it uses that folder
+$array = $media + array("app" => "/mnt/user0/appdata/old:/config");
+put("/mnt/user0/appdata/old/live.db", "x");
+put("$A/old/live.db", "x");
+$list = scan($array, "yes");
+check("scan: a folder a container maps through /mnt/user0 is not offered", $list === array_merge(array($rows[0]), $unsaved), json_encode($list));
+symlink("$A/old", "$A/media/link");   // on a pool only: the mover can take a link off the array while its container runs
+$list = scan($media + array("app" => "/mnt/user0/appdata/media/link:/config"), "yes");
+unlink("$A/media/link");
+check("scan: nor one a container reaches through a link the array no longer holds", $list === array_merge(array($rows[0]), $unsaved), json_encode($list));
+$delete = array("action" => "deleteAppdata", "paths" => array("$A/old"));
+$reply = post($delete, $array);
+check("delete: a folder a container maps through /mnt/user0 is refused", is_file("$A/old/live.db") && strpos($reply, "Mapped into an installed container") !== false, $reply);
+$reply = post($delete, $media);
+clearstatcache();
+check("delete: a folder goes once no container maps it", ! file_exists("$A/old") && $reply === "deleted", $reply);
+@mkdir("$A/old", 0755);
+wipe("/mnt/user0");
 $tank = $media + array("Plex" => "/mnt/tank:/media");
 @mkdir("/mnt/tank/films", 0755, true);
 $list = scan($tank);
@@ -148,17 +171,35 @@ check("scan: a mount of a pool that holds no appdata is not named", $list === $r
 $list = scan($tank);
 check("scan: it is once that pool holds some", $list === array_merge(array($reach("Plex")), $rows), json_encode($list));
 put("/var/log/plugins/compose.manager.plg", "");   // Compose Manager installed
-put("/boot/config/plugins/compose.manager/projects/web/docker-compose.yml", "services:\n  app:\n    image: x\n    volumes:\n      - /mnt/user:/data\n");
+$compose = function($bind) { put("/boot/config/plugins/compose.manager/projects/web <b>/docker-compose.yml", "services:\n  app:\n    image: x\n    volumes:\n      - $bind\n"); };
+$compose("/mnt/user:/data");
 $list = scan($media);
-check("scan: a stopped stack with a whole-share mount is named as a stack", $list === array_merge(array($reach("web (Compose stack)")), $rows), json_encode($list));
+check("scan: a stopped stack with a whole-share mount is named as a stack, its name as text", $list === array_merge(array($reach("web <b> (Compose stack)")), $rows), json_encode($list));
 // Appdata on an unassigned disk: /mnt/user reaches none of it, unless an appdata share is still there too (its folders are offered as well)
-foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/disks/appdata" => array($reach("krusader, web (Compose stack)"), "$A/media/deep")) as $disk => $expected ) {
+foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/disks/appdata" => array($reach("krusader, web <b> (Compose stack)"), "$A/media/deep")) as $disk => $expected ) {
   put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$disk/\"\n");
   put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$disk/old")));
   @mkdir("$disk/old", 0755, true);
   $list = scan(array("krusader" => "/mnt/disks:/disks"));
   check("scan: with appdata at $disk, what reaches an offered folder is named", $list === array_merge($expected, array("$disk/old")), json_encode($list));
 }
+// Appdata set on /mnt/user0 itself: a folder used through /mnt/user or a pool is still that folder
+$old = "/mnt/user0/appdata/old";
+put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"/mnt/user0/appdata/\"\n");
+put("$tpl/my-deep.xml", template("deep", cfg("Path", "/config", "/mnt/user0/appdata/media/deep")));
+put("$tpl/my-old.xml", template("old", cfg("Path", "/config", $old)));
+@mkdir("/mnt/user0/appdata/media/deep", 0755, true);
+foreach ( array($A, "/mnt/cache/appdata") as $view ) {
+  foreach ( array("container" => "Mapped into an installed container", "stack" => "Used by a Compose stack") as $by => $reason ) {
+    put("$old/live.db", "x");
+    $compose($by === "stack" ? "$view/old:/config" : "/srv/web:/data");
+    $binds = array("backup" => "$view/media:/media:ro") + ( $by === "container" ? array("app" => "$view/old:/config") : array() );
+    $list = scan($binds);
+    check("scan: with appdata at /mnt/user0, a folder a $by uses through $view is not offered, and a parent mount there is badged", $list === array("/mnt/user0/appdata/media/deep <- backup"), json_encode($list));
+    $reply = post(array("action" => "deleteAppdata", "paths" => array($old)), $binds);
+    check("delete: with appdata at /mnt/user0, a folder a $by uses through $view is refused", is_file("$old/live.db") && strpos($reply, $reason) !== false, $reply);
+  }
+}
 
 if ( $fail ) exit(1);
-echo "stale template, folder size and scan list tests passed\n";
+echo "stale template, folder size, scan list and delete tests passed\n";

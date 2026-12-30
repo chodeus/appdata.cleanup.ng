@@ -78,9 +78,9 @@ case 'getOrphanAppdata':
 
   # match folder-itself or anything inside it, but a broad parent mount (e.g. a backup tool mounting all of /mnt/user/appdata) must NOT exclude every candidate
   foreach ($availableVolumes as $key => $volume) {
-    $cand = appdataCleanupNgCanon($volume['HostDir']);
+    $names = array_flip(appdataCleanupNgPathViews($volume['HostDir']));
     foreach ($inUseBy as $u => $unused) {
-      if ( appdataCleanupNgPathUnder($u,$cand) ) {
+      if ( appdataCleanupNgCoveredBy($u,$names) ) {
         unset($availableVolumes[$key]);
         break;
       }
@@ -135,8 +135,8 @@ case 'getOrphanAppdata':
   if ( ! empty($composeProtected) ) {
     $composeSet = array_flip($composeProtected);
     foreach ( $availableVolumes as $key => $volume ) {
-      if ( appdataCleanupNgCoveredBy(appdataCleanupNgCanon($volume['HostDir']),$composeSet) ) {
-        unset($availableVolumes[$key]);
+      foreach ( appdataCleanupNgPathViews($volume['HostDir']) as $name ) {
+        if ( appdataCleanupNgCoveredBy($name,$composeSet) ) unset($availableVolumes[$key]);
       }
     }
   }
@@ -222,9 +222,9 @@ case 'getOrphanAppdata':
     # badge (don't hide) a real orphan under a narrower in-use bind mount, so the user is warned it may be live
     $mountedBy = function($hostDir) use ($inUseBy) {
       $by = array();   # container name -> parent-mount set that reaches this folder
-      $cand = appdataCleanupNgCanon($hostDir);
-      foreach ($inUseBy as $u => $containers) {
-        if ( $u !== $cand && appdataCleanupNgPathUnder($cand,$u) && ! appdataCleanupNgCoversAppdataRoot($u) ) {
+      foreach (appdataCleanupNgPathViews($hostDir) as $cand) {
+        foreach ($inUseBy as $u => $containers) {
+          if ( $u === $cand || ! appdataCleanupNgPathUnder($cand,$u) || appdataCleanupNgCoversAppdataRoot($u) ) continue;
           foreach ($containers as $n => $paths) $by[$n] = isset($by[$n]) ? $by[$n] + $paths : $paths;
         }
       }
@@ -330,7 +330,7 @@ case "deleteAppdata":
     # a container or stack may reference the link or its target, so both names are checked; containment is
     # one-direction on purpose (as in the scan): a parent mount such as /mnt/user is named there, not in-use
     $claimed = false; $live = false;
-    foreach ( array_unique(array(appdataCleanupNgCanon($path),appdataCleanupNgCanon($real))) as $c ) {
+    foreach ( array_unique(array_merge(appdataCleanupNgPathViews($path),appdataCleanupNgPathViews($real))) as $c ) {
       if ( appdataCleanupNgCoveredBy($c,$composeNow) ) $claimed = true;
       foreach ( $inUseNow as $u => $unused ) if ( appdataCleanupNgPathUnder($u,$c) ) $live = true;
     }

@@ -120,6 +120,7 @@ $mounts = array(
   "the pool above it"           => array("/mnt/cache/appdata/other", array()),
   "a name ending in a space"    => array("/mnt/cache/appdata/app ", array("/mnt/cache/appdata/app /db")),
   "through /mnt/user, the pool" => array("/mnt/user/appdata/app", array("/mnt/cache/appdata/app", "/mnt/cache/appdata/app/db")),
+  "through /mnt/user0, the disk" => array("/mnt/user0/appdata/arr", array("/mnt/disk1/appdata/arr/media")),
   "a pool path, not the disk"   => array("/mnt/cache/appdata/arr", array()),
 );
 foreach ( $mounts as $name => $case ) {

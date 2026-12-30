@@ -69,13 +69,16 @@ function appdataCleanupNgCoveredBy($path,$roots) {
   return false;
 }
 
-# Canonical forms of a path as written and as resolved, so a symlink and its target compare equal.
+# Canonical forms of a path as written and as resolved, so a symlink and its target compare equal. /mnt/user0 is the
+# shares without their pools: a path through it also gets the forms it has through /mnt/user
 function appdataCleanupNgPathViews($path) {
   $views = array();
-  $rp = @realpath((string)$path);
-  foreach ( array((string)$path, $rp === false ? "" : $rp) as $p ) {
-    $c = appdataCleanupNgCanon($p);
-    if ( $c !== "" && $c !== "/" ) $views[$c] = true;
+  $user0 = '#^/mnt/user0(?=/|$)#';
+  foreach ( array((string)$path, preg_replace($user0,'/mnt/user',appdataCleanupNgPhysical($path))) as $name ) {
+    foreach ( array($name, (string)@realpath($name)) as $p ) {
+      $c = appdataCleanupNgCanon($p);
+      foreach ( array($c, preg_replace($user0,'/mnt/user',$c)) as $view ) if ( $view !== "" && $view !== "/" ) $views[$view] = true;
+    }
   }
   return array_keys($views);
 }
@@ -256,10 +259,10 @@ function appdataCleanupNgFolderCopies($userPath,$mnt="/mnt") {
 }
 
 # filesystems a delete of $dir would reach: mounted at or inside it (a bind of the same filesystem keeps its device),
-# through /mnt/user on any pool or disk too; null when the mount table can't be read or parsed
+# through /mnt/user or /mnt/user0 on any pool or disk too; null when the mount table can't be read or parsed
 function appdataCleanupNgMountsInside($dir,$mountinfo="/proc/self/mountinfo") {
   $lines = @file($mountinfo,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES);
-  $d = appdataCleanupNgPhysical($dir);
+  $d = preg_replace('#^/mnt/user0(?=/)#','/mnt/user',appdataCleanupNgPhysical($dir));
   if ( ! $lines || $d === "" ) return null;
   $viaUser = strpos($d,"/mnt/user/") === 0;
   $inside = array();
@@ -741,9 +744,9 @@ function appdataCleanupNgComposeEnvs($envFile,$source,$proj) {
   return $merged === $own ? array($own) : array($own,$merged);
 }
 
-# mark the appdata folder a path lies in as protected, through any pool, disk or /mnt/user0 (the array-only view)
+# mark the appdata folder a path lies in as protected, through any pool, disk or /mnt/user0
 function appdataCleanupNgProtectFolderOf(&$protected,$path) {
-  $path = preg_replace('#^/mnt/user0(?=/)#','/mnt/user',(string)$path);
+  $path = (string)$path;
   if ( is_file($path) ) $path = dirname($path);
   foreach ( appdataCleanupNgPathViews($path) as $view ) {
     $folder = appdataCleanupNgAppdataFolderOf($view);
@@ -937,7 +940,7 @@ function appdataCleanupNgComposeFileToFollow($path) {
 function appdataCleanupNgCoversAppdataRoot($path) {
   $path = (string)$path;
   if ( $path !== "" && trim($path,"/") === "" ) return true;   # / itself, which the path views leave out
-  foreach ( appdataCleanupNgPathViews(preg_replace('#^/mnt/user0(?=/|$)#','/mnt/user',$path)) as $view ) {
+  foreach ( appdataCleanupNgPathViews($path) as $view ) {
     foreach ( array_map("appdataCleanupNgCanon",appdataCleanupNgAppdataRoots()) as $root ) {
       if ( appdataCleanupNgPathUnder($root,$view) && is_dir($path.substr($root,strlen($view))) ) return true;
     }
