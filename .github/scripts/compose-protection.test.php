@@ -239,6 +239,9 @@ $mounters = appdataCleanupNgRootMounters(array(
   array("Name" => "notifiarr", "Volumes" => array("/mnt/cache:/cache:ro", "/mnt/user:/user:ro")), array("Name" => "noVolumes"),
 ));
 check("whole-share mounts named once each", $mounters === array("FileZilla", "notifiarr"), json_encode($mounters));
+# the page badges a row only for a mount that doesn't cover the whole root
+$covers = array_map("appdataCleanupNgCoversAppdataRoot", array("/mnt", "/mnt/user", "/mnt/cache", "/mnt/user/appdata", "/mnt/user/appdata/media"));
+check("a whole-share mount is told apart from one inside appdata", $covers === array(true, true, true, true, false), json_encode($covers));
 
 // The ignore list
 $ignore = appdataCleanupNgIgnoreFile();

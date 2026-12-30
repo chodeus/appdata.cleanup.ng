@@ -154,14 +154,10 @@ case 'getOrphanAppdata':
   # opt-in: filesystem scan for template-less folders not covered by any template, container, or compose stack
   $fsOrphans = array();
   $fsScanSkipped = "";
-  $fsScanWarning = "";
   if ( getPost("fsscan","no") === "yes" ) {
     if ( $composeUncertain ) {
       $fsScanSkipped = appdataCleanupNgExplain("","A Docker Compose stack can't be fully read, so the scan can't tell which folders are in use","Fix or remove the stack in Compose Manager",$composeUncertain);
     } else {
-      # a container or stack that mounts a whole appdata root can reach every folder: the scan runs, and says which
-      $rootMounters = array_unique(array_merge(appdataCleanupNgRootMounters($info),$composeRootBound));
-      if ( $rootMounters ) $fsScanWarning = implode(", ",$rootMounters)." can reach every appdata folder through a whole-share mount. Check that none of these folders is theirs.";
       $coveredSegs = $templateSegs;
       foreach ( $inUseBy as $u => $unused ) { $s = appdataCleanupNgOwnerSegment($u); if ( $s !== "" ) $coveredSegs[$s] = true; }
       foreach ( $composeProtected as $p ) { $s = appdataCleanupNgOwnerSegment($p); if ( $s !== "" ) $coveredSegs[$s] = true; }
@@ -187,7 +183,7 @@ case 'getOrphanAppdata':
       ksort($mountedBy,SORT_STRING);   # SORT_STRING: all-numeric container names become int keys, keep alphabetical intent
       # structured tooltip content; hidden ([hidden] + CSS, aria-hidden so it can't join the checkbox label), shown as a floating tip by the page JS (native title can't be styled)
       $tip = "<span class='acng-tipbox' hidden aria-hidden='true'>"
-           . "<span class='acng-tiphead'>A container (running or stopped) or a Compose stack bind-mounts a parent of this folder &mdash; it may still be in use.</span>";
+           . "<span class='acng-tiphead'>A container (running or stopped) bind-mounts a parent of this folder &mdash; it may still be in use.</span>";
       foreach ($mountedBy as $n => $paths) {
         $paths = array_keys($paths);
         sort($paths,SORT_STRING);
@@ -219,23 +215,23 @@ case 'getOrphanAppdata':
     echo "<div class='acng-empty'>No orphaned appdata folders found.</div>";
   } else {
     echo "<div class='acng-list'>";
+    # a container or stack that mounts a whole appdata root can reach every folder: say so once, not on every row
+    $rootMounters = array_unique(array_merge(appdataCleanupNgRootMounters($info),$composeRootBound));
+    if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".htmlspecialchars(implode(", ",$rootMounters),ENT_QUOTES|ENT_SUBSTITUTE)." can reach every appdata folder through a whole-share mount. Check that none of these folders is theirs.</div>";
     # badge (don't hide) a real orphan that also sits under a broad in-use bind mount, so the user is warned it may be live
-    $mountedBy = function($hostDir) use ($inUseBy,$composeRootBound) {
-      $by = array();   # container or stack name -> parent-mount set that reaches this folder
+    $mountedBy = function($hostDir) use ($inUseBy) {
+      $by = array();   # container name -> parent-mount set that reaches this folder
       $cand = appdataCleanupNgCanon($hostDir);
       foreach ($inUseBy as $u => $containers) {
-        if ( $u !== $cand && appdataCleanupNgPathUnder($cand,$u) ) {
+        if ( $u !== $cand && appdataCleanupNgPathUnder($cand,$u) && ! appdataCleanupNgCoversAppdataRoot($u) ) {
           foreach ($containers as $n => $paths) $by[$n] = isset($by[$n]) ? $by[$n] + $paths : $paths;
         }
       }
-      # a stack's whole-share bind reaches every appdata folder
-      foreach ( $composeRootBound as $stack ) $by[$stack." (Compose stack)"] = array("a whole share" => true);
       return $by;
     };
     foreach ($availableVolumes as $volume) echo $renderRow($volume,false,$mountedBy($volume['HostDir']));
     if ( ! empty($fsOrphans) ) {
       echo "<div class='acng-section'>&#9888; No saved template &mdash; found by filesystem scan. Verify carefully before deleting.</div>";
-      if ( $fsScanWarning !== "" ) echo "<div class='acng-section'>&#9888; ".htmlspecialchars($fsScanWarning)."</div>";
       foreach ($fsOrphans as $volume) echo $renderRow($volume,true,$mountedBy($volume['HostDir']));
     }
     echo "</div>";
