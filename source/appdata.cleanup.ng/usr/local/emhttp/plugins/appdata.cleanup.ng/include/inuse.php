@@ -1,5 +1,6 @@
 <?PHP
 # What on this server uses which folders. What can't be read comes back as null, and then nothing may be offered or deleted.
+# The VMs of a VM service that is off can't be known: their folders aren't here, and that blocks nothing
 
 # a refused delete when Docker can't say which folders are in use
 function appdataCleanupNgDockerRefusal($running) {
@@ -29,6 +30,7 @@ function appdataCleanupNgContainers(&$why = null) {
   if ( $list === null ) return null;
   $containers = array();
   foreach ( $list as $container ) {
+    if ( ( $container['State'] ?? "" ) === "dead" ) continue;   # what a failed removal left; Unraid 7.4.1's Docker tab hides it too
     if ( ! is_array($container['Mounts'] ?? null) ) return null;
     $names = preg_grep('#^/[^/]+$#',(array)($container['Names'] ?? array()));   # --link adds a second name, such as /web/db
     $name = $names ? substr(reset($names),1) : (string)($container['Id'] ?? "");
@@ -83,7 +85,7 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   }
   foreach ( $vms as $name => $paths ) $add($name." (VM)",$paths,"Used by the VM ".$name,"Change the VM so it doesn't use this folder, or remove the VM, then try again");
   $add("Docker",array($docker['DOCKER_IMAGE_FILE'] ?? ""),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
-  $places = array($service['IMAGE_FILE'] ?? "",$service['DOMAINDIR'] ?? "",$service['MEDIADIR'] ?? "");
+  $places = array($service['IMAGE_FILE'] ?? "",$service['DOMAINDIR'] ?? "",$service['MEDIADIR'] ?? "",$service['VIRTIOISO'] ?? "");
   $add("VM service",$places,"The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
   return $users;
 }

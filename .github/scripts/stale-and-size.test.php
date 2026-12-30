@@ -232,13 +232,14 @@ $vms = "/etc/libvirt/qemu";
 $users = array(   // folder => what a delete of it says
   "media/deep" => "Mapped into an installed container", "vol dev" => "Used by the Docker volume app_config", "plugged" => "Used by the Docker volume by_plugin", "upper" => "Used by the Docker volume layers",
   "Ann's VM, v2" => "Used by the VM Home Assistant", "shared" => "Used by the VM Home Assistant", "second" => "Used by the VM Home Assistant",
-  "docker" => "Docker keeps its own storage in it", "libvirt" => "The VM service keeps its own storage in it", "domains" => "The VM service keeps its own storage in it", "isos" => "The VM service keeps its own storage in it",
+  "docker" => "Docker keeps its own storage in it", "libvirt" => "The VM service keeps its own storage in it", "domains" => "The VM service keeps its own storage in it", "isos" => "The VM service keeps its own storage in it", "drivers" => "The VM service keeps its own storage in it",
 );
-$domainCfg = function($service) use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$A/domains/\"\nMEDIADIR=\"$A/isos/\"\n"); };
+$domainCfg = function($service) use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$A/domains/\"\nMEDIADIR=\"$A/isos/\"\nVIRTIOISO=\"$A/drivers/virtio-win.iso\"\n"); };
 $domainCfg("enable");
 put("/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"$A/\"\nDOCKER_IMAGE_FILE=\"$A/docker/docker.img\"\n");
 put("$vms/Home Assistant.xml", "<domain type='kvm'>\n  <source file='$A/Ann&apos;s VM, v2/haos.qcow2'/>\n  <source dir='/mnt/user/'/>\n  <qemu:arg value='local,path=$A/shared,tag=x,path=$A/second,ro'/>\n</domain>\n");
 $docker["/volumes"] = json_encode(array("Warnings" => null, "Volumes" => array(
+  array("Name" => "elsewhere", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/elsewhere/_data", "Options" => null),
   array("Name" => "app_config", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/app_config/_data", "Options" => array("device" => "$A/vol dev", "o" => "bind", "type" => "none")),
   array("Name" => "by_plugin", "Driver" => "local-persist", "Mountpoint" => "$A/plugged", "Options" => null),
   array("Name" => "layers", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/layers/_data", "Options" => array("device" => "overlay", "o" => "lowerdir=/srv/a:/srv/b,upperdir=$A/upper,workdir=/srv/w", "type" => "overlay")),
@@ -250,29 +251,38 @@ foreach ( array_merge(array_keys($users), array("left")) as $i => $folder ) {
 $list = scan($media);
 check("scan: of the folders templates name, only the one nothing uses is offered, and a VM that shares all of /mnt/user is named", $list === array($reach("Home Assistant (VM)"), "$A/left"), json_encode($list));
 wipe($tpl);
+$syslog = stream_socket_server("udg:///dev/log", $errno, $error, STREAM_SERVER_BIND);
 $list = scan($media, "yes");
+stream_set_blocking($syslog, false);
+$line = (string)stream_socket_recvfrom($syslog, 65535);
+fclose($syslog); unlink("/dev/log");
 check("scan: nor does the filesystem scan offer one of them", $list === array($reach("Home Assistant (VM)"), $unsaved[0], "$A/left"), json_encode($list));
+check("scan: the log names what else than containers uses folders in appdata", strpos($line, "also_in_use_by=app_config (Docker volume) + by_plugin (Docker volume) + layers (Docker volume) + Home Assistant (VM) + Docker + VM service, offered=0, fs_offered=1") !== false, $line);
 foreach ( $users as $folder => $reason ) {
   $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/$folder")), $media);
   check("delete: $folder is refused, saying what uses it", is_file("$A/$folder/live.db") && strpos($reply, $reason) !== false, $reply);
 }
-// Something that decides "in use" can't be read: nothing is offered and nothing is deleted
+// Something that decides "in use" can't be read: nothing is offered and nothing is deleted. Stale templates need only the containers
 $scanAll = array("action" => "getOrphanAppdata", "fsscan" => "yes", "stale" => "yes");
-$refuses = function($what, $page, $answer) use ($A, $scanAll) {
+$refuses = function($what, $page, $answer, $templates = true) use ($A, $scanAll) {
   $reply = post($scanAll, array());
-  check("$what: the page offers nothing and says why", strpos($reply, $page) !== false && strpos($reply, "checkbox") === false && strpos($reply, "socket") === false, $reply);
+  check("$what: the page offers no folder and says why", strpos($reply, $page) !== false && strpos($reply, "class='appdata'") === false && strpos($reply, "socket") === false, $reply);
+  check("$what: stale templates are " . ( $templates ? "" : "not " ) . "listed", ( strpos($reply, "my-db.xml") !== false ) === $templates, $reply);
   $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/left")), array());
   check("$what: a delete is refused", is_file("$A/left/live.db") && strpos($reply, $answer) === 0, $reply);
 };
 put("$tpl/my-db.xml", template("db", ""));
 $answer = "Docker didn't answer, so the plugin can't tell which folders are in use.";
 $bad = array("no socket" => null, "an error" => '{"message":"page not found"}', "an answer cut short" => '[{"Names":["/db"],"Mounts":[');
-foreach ( $bad + array("a container without its mounts" => '[{"Names":["/db"],"State":"dead"}]') as $why => $line ) {
+foreach ( $bad + array("a container without its mounts" => '[{"Names":["/db"],"State":"created"}]') as $why => $line ) {
   $docker = array("/containers/json?all=1" => $line);
-  $refuses("container list: $why", "Docker isn't running (or its engine can't be reached)", $answer);
+  $refuses("container list: $why", "Docker isn't running (or its engine can't be reached)", $answer, false);
   $reply = post(array("action" => "deleteTemplates", "files" => array("$tpl/my-db.xml")), array());
   check("container list: $why: a template delete is refused", is_file("$tpl/my-db.xml") && strpos($reply, $answer) === 0, $reply);
 }
+$docker = array("/containers/json?all=1" => json_encode(array(array("Names" => array("/db"), "State" => "dead", "Mounts" => array(array("Source" => "$A/left"))))));
+$reply = post($scanAll, array());
+check("scan: a dead container, what a failed removal left, isn't installed", strpos($reply, "value='$A/left'") !== false && strpos($reply, "my-db.xml") !== false, $reply);
 foreach ( $bad + array("no list in it" => '{"Warnings":null}') as $why => $line ) {
   $docker = array("/volumes" => $line);
   $refuses("volumes: $why", str_replace("'", "&#039;", $answer), $answer);
@@ -288,7 +298,10 @@ $list = scan($media, "yes");
 check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($unsaved[0], "$A/Ann's VM, v2", "$A/left", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
 $docker = array("/containers/json?all=1" => '[{"Names":["/web/db","/db"],"Mounts":[]}]', "/volumes" => '{"Volumes":null,"Warnings":null}');   // --link gives db a second name
 $reply = post($scanAll, array());
-check("stale templates: an installed container is known by its own name, also with no volumes at all", strpos($reply, "Stale templates: none") !== false, $reply);
+check("stale templates: an installed container is known by its own name", strpos($reply, "Stale templates: none") !== false, $reply);
+check("scan: with no volumes at all, folders are offered", strpos($reply, "value='$A/left'") !== false, $reply);
+$reply = post(array("action" => "getOrphanAppdata"), array());
+check("stale templates: listed only when asked for", strpos($reply, "acng-templates") === false, $reply);
 $docker = array();
 wipe($tpl); wipe($A); wipe("/etc/libvirt"); unlink("/boot/config/domain.cfg");
 

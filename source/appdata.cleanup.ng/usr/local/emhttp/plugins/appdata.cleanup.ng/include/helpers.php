@@ -469,6 +469,28 @@ function appdataCleanupNgStaleTemplates($installedNames) {
   return $stale;
 }
 
+# the page's list of them
+function appdataCleanupNgStaleList($installedNames) {
+  $stale = appdataCleanupNgStaleTemplates($installedNames);
+  if ( empty($stale) ) return "<div class='acng-templates'><div class='acng-sub'>Stale templates: none (every saved template has an installed container).</div></div>";
+  $rows = "";
+  foreach ( $stale as $t ) {
+    $exists = $t['appdata'] !== "" && is_dir(str_replace("/mnt/cache/","/mnt/user/",$t['appdata']));
+    $h = htmlspecialchars($t['file'],ENT_QUOTES);
+    $rows .= "<div class='acng-irow'><label class='acng-rowmain'>"
+       . "<input type='checkbox' class='staletpl' value='".$h."'>"
+       . "<span class='acng-tname'>".htmlspecialchars($t['name'])."</span>"
+       . "<span class='acng-ipath'>".htmlspecialchars(basename($t['file'])).($exists ? " &middot; appdata still present" : "")."</span>"
+       . "</label></div>";
+  }
+  return "<div class='acng-templates'><div class='acng-sub'>&#9888; Stale templates (no installed container) &mdash; deleting removes the saved container config only:</div>"
+     . $rows
+     . "<div class='acng-toolbar' style='margin-top:10px'>"
+     . "<input type='button' onclick='toggleSelectAllTemplates(this);' value='Select All' id='selectAllTpl'>"
+     . "<input type='button' class='acng-tpl-delete' onclick='deleteSelectedTemplates();' value='Delete Selected Templates'>"
+     . "</div></div>";
+}
+
 function appdataCleanupNgDeleteTemplate($file) {
   $real = @realpath(trim((string)$file));
   $dir  = @realpath(appdataCleanupNgTemplateDir());

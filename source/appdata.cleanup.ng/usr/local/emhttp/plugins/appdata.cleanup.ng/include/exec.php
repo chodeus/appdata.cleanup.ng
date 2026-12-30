@@ -23,10 +23,12 @@ case 'getOrphanAppdata':
     echo "<div class='acng-empty'>Docker isn't running (or its engine can't be reached), so in-use appdata can't be determined. Nothing is being offered, to avoid deleting folders that are actually in use. Reload once Docker is responsive.</div>";
     break;
   }
+  # opt-in: stale templates (saved templates with no installed container), which only the containers decide
+  $staleList = getPost("stale","no") === "yes" ? appdataCleanupNgStaleList(array_keys($containers)) : "";
   $users = appdataCleanupNgFolderUsers($containers,$why);
   if ( $users === null ) {
     appdataCleanupNgLog("scan offered nothing (fail closed): ".$why,LOG_WARNING);
-    echo "<div class='acng-empty'>".nl2br(htmlspecialchars($why,ENT_QUOTES))."</div>";
+    echo "<div class='acng-empty'>".nl2br(htmlspecialchars($why,ENT_QUOTES))."</div>".$staleList;
     break;
   }
   $inUse = appdataCleanupNgInUse($users);
@@ -149,8 +151,10 @@ case 'getOrphanAppdata':
   }
 
   # log one line per scan so "nothing showed up" is diagnosable without UI noise
-  appdataCleanupNgLog(sprintf("scan - templates=%d, docker_containers=%d, compose_protected=%d, offered=%d, fs_offered=%d%s",
-    count($all_files), count($containers), count($composeProtected), count($availableVolumes), count($fsOrphans),
+  $others = array();   # what else than containers holds folders back
+  foreach ( $inUse as $path => $user ) if ( ! isset($containers[$user['name']]) && appdataCleanupNgPathWithinAppdata($path) ) $others[$user['name']] = true;
+  appdataCleanupNgLog(sprintf("scan - templates=%d, docker_containers=%d, compose_protected=%d, also_in_use_by=%s, offered=%d, fs_offered=%d%s",
+    count($all_files), count($containers), count($composeProtected), $others ? implode(" + ",array_keys($others)) : "none", count($availableVolumes), count($fsOrphans),
     is_dir("/var/lib/docker/tmp") ? "" : " [docker service not running]"));
 
   $renderRow = function($volume,$noTemplate=false) {
@@ -204,29 +208,7 @@ case 'getOrphanAppdata':
     echo "</div>";
   }
 
-  # opt-in: stale templates (saved templates with no installed container)
-  if ( getPost("stale","no") === "yes" ) {
-    $stale = appdataCleanupNgStaleTemplates(array_keys($containers));
-    if ( empty($stale) ) {
-      echo "<div class='acng-templates'><div class='acng-sub'>Stale templates: none (every saved template has an installed container).</div></div>";
-    } else {
-      echo "<div class='acng-templates'><div class='acng-sub'>&#9888; Stale templates (no installed container) &mdash; deleting removes the saved container config only:</div>";
-      foreach ( $stale as $t ) {
-        $exists = $t['appdata'] !== "" && is_dir(str_replace("/mnt/cache/","/mnt/user/",$t['appdata']));
-        $h = htmlspecialchars($t['file'],ENT_QUOTES);
-        echo "<div class='acng-irow'><label class='acng-rowmain'>"
-           . "<input type='checkbox' class='staletpl' value='".$h."'>"
-           . "<span class='acng-tname'>".htmlspecialchars($t['name'])."</span>"
-           . "<span class='acng-ipath'>".htmlspecialchars(basename($t['file'])).($exists ? " &middot; appdata still present" : "")."</span>"
-           . "</label></div>";
-      }
-      echo "<div class='acng-toolbar' style='margin-top:10px'>"
-         . "<input type='button' onclick='toggleSelectAllTemplates(this);' value='Select All' id='selectAllTpl'>"
-         . "<input type='button' class='acng-tpl-delete' onclick='deleteSelectedTemplates();' value='Delete Selected Templates'>"
-         . "</div>";
-      echo "</div>";
-    }
-  }
+  echo $staleList;
   break;
 
 case "deleteAppdata":
