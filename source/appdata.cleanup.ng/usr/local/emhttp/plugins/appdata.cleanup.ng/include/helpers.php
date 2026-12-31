@@ -47,14 +47,17 @@ function findAppdata($volumes) {
   return $path;
 }
 
-# getDockerContainers() returns [] for both "no containers" and a failed list, so probe the
-# list endpoint itself: an empty in-use set is only trustworthy when the request succeeded.
-function appdataCleanupNgContainerListTrustworthy($dc) {
-  # unverifiable means untrusted: an empty list would otherwise look like "no containers"
-  if ( ! is_object($dc) || ! method_exists($dc,"getDockerJSON") ) return false;
-  # the by-ref flag is true on success and an error STRING on failure, so compare strictly
-  $ok = null; $list = @$dc->getDockerJSON("/containers/json?all=1","GET",$ok);
-  return ( $ok === true && is_array($list) );
+# a file's text; false when it can't be read whole: after a read error PHP gives the part it got, not false
+function appdataCleanupNgReadWhole($file) {
+  $text = @file_get_contents($file);
+  return ( $text !== false && strlen($text) === @filesize($file) ) ? $text : false;
+}
+
+# the values in a settings file; null when it isn't there, can't be read whole or doesn't parse
+function appdataCleanupNgReadSettings($file) {
+  $text = appdataCleanupNgReadWhole($file);
+  $values = $text === false ? false : @my_parse_ini_string($text);
+  return is_array($values) ? $values : null;
 }
 
 # One definition of path containment; callers state the direction.
@@ -85,19 +88,6 @@ function appdataCleanupNgPathViews($path) {
     }
   }
   return array_keys($views);
-}
-
-# Canonical host path -> true for every path any container currently mounts, links resolved.
-function appdataCleanupNgInUsePaths($containers) {
-  $inUse = array();
-  foreach ( (array)$containers as $ct ) {
-    if ( empty($ct['Volumes']) || ! is_array($ct['Volumes']) ) continue;
-    foreach ( $ct['Volumes'] as $volume ) {
-      $host = explode(":",(string)$volume);
-      foreach ( appdataCleanupNgPathViews($host[0]) as $c ) $inUse[$c] = true;
-    }
-  }
-  return $inUse;
 }
 
 # one definition of "unsafe for a path": control characters including DEL
@@ -492,6 +482,28 @@ function appdataCleanupNgStaleTemplates($installedNames) {
   return $stale;
 }
 
+# the page's list of them
+function appdataCleanupNgStaleList($installedNames) {
+  $stale = appdataCleanupNgStaleTemplates($installedNames);
+  if ( empty($stale) ) return "<div class='acng-templates'><div class='acng-sub'>Stale templates: none found.</div></div>";
+  $rows = "";
+  foreach ( $stale as $t ) {
+    $exists = $t['appdata'] !== "" && is_dir(str_replace("/mnt/cache/","/mnt/user/",$t['appdata']));
+    $h = htmlspecialchars($t['file'],ENT_QUOTES);
+    $rows .= "<div class='acng-irow'><label class='acng-rowmain'>"
+       . "<input type='checkbox' class='staletpl' value='".$h."'>"
+       . "<span class='acng-tname'>".htmlspecialchars($t['name'])."</span>"
+       . "<span class='acng-ipath'>".htmlspecialchars(basename($t['file'])).($exists ? " &middot; appdata still present" : "")."</span>"
+       . "</label></div>";
+  }
+  return "<div class='acng-templates'><div class='acng-sub'>&#9888; Stale templates (no installed container) &mdash; deleting removes the saved container config only:</div>"
+     . $rows
+     . "<div class='acng-toolbar' style='margin-top:10px'>"
+     . "<input type='button' onclick='toggleSelectAllTemplates(this);' value='Select All' id='selectAllTpl'>"
+     . "<input type='button' class='acng-tpl-delete' onclick='deleteSelectedTemplates();' value='Delete Selected Templates'>"
+     . "</div></div>";
+}
+
 function appdataCleanupNgDeleteTemplate($file) {
   $real = @realpath(trim((string)$file));
   $dir  = @realpath(appdataCleanupNgTemplateDir());
@@ -698,10 +710,10 @@ function appdataCleanupNgEnvValue($v) {
 # false when the file is there but can't be read
 function appdataCleanupNgParseEnvFile($file,&$env) {
   if ( ! is_file($file) ) return true;
-  $lines = @file($file,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES);
-  if ( $lines === false ) return false;
+  $text = appdataCleanupNgReadWhole($file);
+  if ( $text === false ) return false;
   $own = array();
-  foreach ( $lines as $line ) {
+  foreach ( explode("\n",$text) as $line ) {
     $pair = appdataCleanupNgEnvLine($line);
     if ( $pair !== null && $pair[0] !== "" ) $own[$pair[0]] = $pair[1];
   }
@@ -730,7 +742,7 @@ function appdataCleanupNgExpandEnv($text,$env) {
 function appdataCleanupNgProjectMeta($proj) {
   $meta = array();
   foreach ( array("indirect","indirect_mode","envpath","extra_compose_files") as $name ) {
-    $text = is_file($proj."/".$name) ? @file_get_contents($proj."/".$name) : "";
+    $text = is_file($proj."/".$name) ? appdataCleanupNgReadWhole($proj."/".$name) : "";
     if ( $text === false ) return null;
     $meta[$name] = trim($text);
   }
@@ -1015,6 +1027,11 @@ function appdataCleanupNgCoversAppdataRoot($path) {
   return false;
 }
 
+# whether $path is the appdata share itself, by any of its names
+function appdataCleanupNgIsAppdataRoot($path) {
+  return (bool)array_intersect(appdataCleanupNgPathViews($path),array_map("appdataCleanupNgCanon",appdataCleanupNgAppdataRoots()));
+}
+
 # a bind host that can be mapped to a folder: no control characters, no ../
 function appdataCleanupNgTrustedHost($host) {
   return ! appdataCleanupNgHasControlChars($host) && ! preg_match('#(^|/)\.\.(/|$)#',$host);
@@ -1022,7 +1039,7 @@ function appdataCleanupNgTrustedHost($host) {
 
 # a compose file's text ready to scan: variables filled in, Windows line endings and trailing comments gone; false if unreadable
 function appdataCleanupNgComposeText($file,$env) {
-  $contents = @file_get_contents($file);
+  $contents = appdataCleanupNgReadWhole($file);
   if ( $contents === false ) return false;
   $contents = appdataCleanupNgExpandEnv(str_replace("\r","",$contents),$env);   # a Windows line ending is not part of a path
   # a trailing YAML comment ("- /x:/y   # note") is not part of the path; a " #" inside quotes is
@@ -1160,23 +1177,6 @@ function appdataCleanupNgExplain($path,$problem,$next,$details=array()) {
   return implode("\n",array_map("appdataCleanupNgOneLine",$lines));
 }
 
-# a refused delete when Docker can't say which folders are in use
-function appdataCleanupNgDockerRefusal($running) {
-  return $running ? appdataCleanupNgExplain("","Docker didn't answer, so the plugin can't tell which folders are in use","Try again in a minute")
-    : appdataCleanupNgExplain("","Docker isn't running, so the plugin can't tell which folders are in use","Start Docker in Settings, Docker, then try again");
-}
-
-# names of the containers with a bind that covers a whole appdata root, so they can reach every folder
-function appdataCleanupNgRootMounters($containers) {
-  $names = array();
-  foreach ( (array)$containers as $ct ) {
-    foreach ( (array)($ct['Volumes'] ?? array()) as $volume ) {
-      if ( appdataCleanupNgCoversAppdataRoot(explode(":",(string)$volume)[0]) ) { $names[] = (string)($ct['Name'] ?? ""); break; }
-    }
-  }
-  return $names;
-}
-
 # Unraid links each installed plugin's manifest here; uninstalling Compose Manager leaves its stacks on the flash
 function appdataCleanupNgComposeManagerInstalled() {
   return is_file("/var/log/plugins/compose.manager.plg");
@@ -1190,9 +1190,8 @@ function appdataCleanupNgComposeProjectsDir(&$why = null) {
   foreach ( array("/usr/local/emhttp/plugins/compose.manager/default.cfg","/boot/config/plugins/compose.manager/compose.manager.cfg") as $cfg ) {
     if ( ! file_exists($cfg) ) continue;
     $why = "Compose Manager: its settings file ".$cfg." can't be read, so where its stacks are isn't known";
-    if ( ! is_readable($cfg) ) return null;   # Unraid's my_parse_ini_file reads an unreadable file as empty
-    $values = @my_parse_ini_file($cfg);
-    if ( ! is_array($values) ) return null;   # a settings file that doesn't parse
+    $values = appdataCleanupNgReadSettings($cfg);
+    if ( $values === null ) return null;
     if ( ! empty($values['PROJECTS_FOLDER']) ) $folder = rtrim((string)$values['PROJECTS_FOLDER'],"/");
   }
   $why = "Compose Manager: its stacks folder setting ".$folder." isn't an absolute path";
