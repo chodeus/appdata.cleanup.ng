@@ -302,7 +302,7 @@ foreach ( array("docker.cfg" => "Unraid's Docker settings can't be read, so the 
   if ( $cfg === "docker.cfg" ) { unlink("/boot/config/$cfg"); $refuses("no $cfg", str_replace("'", "&#039;", $answer), $answer); }
   put("/boot/config/$cfg", $kept);
 }
-// Docker's or the VMs' storage right in the appdata share: any folder there may be part of it. A running VM service names its VMs'
+// Docker's or the VMs' storage right in the appdata share: any folder there may be part of it, unless the VMs' own settings can be read
 $shareItself = array("$A/", "/mnt/cache/appdata/", "/mnt/user0/appdata");
 $answer = "Docker keeps its own storage right in the appdata share, so the plugin can't tell which folders are Docker's.";
 foreach ( $shareItself as $share ) {
