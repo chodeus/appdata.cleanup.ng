@@ -53,8 +53,9 @@ $expected = array(
 );
 ksort($stale);
 check("stale templates: installed, nameless and broken ones left out; a /config path wins, else the first appdata path", $stale === $expected, json_encode($stale));
+check("stale templates: a row for each", substr_count($list = appdataCleanupNgStaleList(array("plex")), "class='staletpl'") === count($expected), $list);
 $none = appdataCleanupNgStaleList(array_merge(array("plex"), array_keys($expected)));
-check("stale templates: with every other one installed, the page doesn't claim it for the nameless and broken ones", strip_tags($none) === "Stale templates: none found.", $none);
+check("stale templates: with every other one installed, the page doesn't claim it for the nameless and broken ones", strip_tags($none) === "No templates of removed apps found.", $none);
 check("stale templates: a single <Config> arrives as a record", isset(readXmlFile("$tpl/my-solo.xml")['Config']['@attributes']));
 
 // Folder sizes: du's figure, kept for an hour by mtime in a private file that a planted link can't redirect
@@ -166,7 +167,8 @@ function scan($binds, $fsscan = "no") {
   }
   return $list;
 }
-$reach = function($who) { return "\u{26A0} $who can reach appdata folders through a whole-share mount. Check that none of these folders is theirs."; };
+$reach = function($names, $uses = "it uses", $set = null) { return "\u{26A0} $names can open all of appdata, so the plugin can't tell if $uses a folder below. Keep any folder you set " . ( $set ?? $names ) . " to use."; };
+$noApps = "\u{26A0} Docker has no apps right now, so every app's folder looks left over. Setting Docker up again? Install your apps first.";
 wipe($tpl); wipe($A);
 put("$tpl/my-deep.xml", template("deep", cfg("Path", "/config", "$A/media/deep")));
 put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$A/old")));
@@ -178,8 +180,39 @@ check("scan: a folder inside the one an installed container maps is not offered"
 $list = scan($media + array("FileZilla" => "/mnt/user:/data"));
 check("scan: a whole-share mount is named once above the rows", $list === array_merge(array($reach("FileZilla")), $rows), json_encode($list));
 $list = scan($media + array("FileZilla" => "/mnt/user:/data"), "yes");
-$unsaved = array("\u{26A0} No saved template \u{2014} found by filesystem scan. Verify carefully before deleting.", "$A/nosaved");
+$unsaved = array("\u{26A0} The plugin can't tell what this is. Look inside before you delete it.", "$A/nosaved");
 check("scan: still once with the filesystem scan on", $list === array_merge(array($reach("FileZilla")), $rows, $unsaved), json_encode($list));
+$reply = post(array("action" => "getOrphanAppdata"), $media + array("old" => "$A/old:/config"));
+check("scan: with nothing left over, the page says how many more the extra scan has", strpos($reply, "<div class='acng-empty'>No leftover folders found. The first box above lists 1 more that the plugin can't match to an app.</div>") === 0, $reply);
+rmdir("$A/nosaved");
+$reply = post(array("action" => "getOrphanAppdata"), $media + array("old" => "$A/old:/config"));
+check("scan: and only that when it has none", $reply === "<div class='acng-empty'>No leftover folders found.</div>", $reply);
+mkdir("$A/nosaved");
+// Select All leaves out what needs a look first: what the plugin can't match, and everything while Docker has no apps
+foreach ( array("an app is installed" => $media, "Docker has no apps" => array()) as $when => $binds ) {
+  $reply = post(array("action" => "getOrphanAppdata", "fsscan" => "yes", "stale" => "yes"), $binds);
+  preg_match_all("/class='appdata( acng-look)?' value='([^']*)' data-warning='([^']*)'/", $reply, $m);
+  check("select all: $when: which rows it leaves out", array_combine($m[2], $m[1]) === ( $binds ? array("$A/old" => "", "$A/nosaved" => " acng-look") : array("$A/media/deep" => " acng-look", "$A/old" => " acng-look", "$A/nosaved" => " acng-look") ), $reply);
+  check("select all: $when: templates", ( strpos($reply, "selectAllTpl") !== false ) === (bool)$binds && strpos($reply, "my-old.xml' data-folder='1'>") !== false && strpos($reply, "my-old.xml &middot; its folder is still there: $A/old<") !== false, $reply);
+  check("select all: $when: the delete's question says which can't be matched", end($m[3]) === "The plugin can&#039;t tell what this is." && $m[3][0] === "", $reply);
+}
+// A template's row names its folder, which the delete's question then says to delete first, only while the list above offers that folder
+$asked = array("action" => "getOrphanAppdata", "stale" => "yes");
+$bare = "my-old.xml'><span class='acng-tname'>old</span><span class='acng-ipath'>my-old.xml</span>";
+$reply = post($asked, $media + array("old again" => "$A/old:/config"));
+check("templates: a folder that an app installed under another name uses isn't named", strpos($reply, $bare) !== false, $reply);
+put("/boot/config/plugins/appdata.cleanup.ng/ignore.list", "$A/old\n");
+$reply = post($asked, $media);
+check("templates: nor one on the ignore list", strpos($reply, $bare) !== false, $reply);
+unlink("/boot/config/plugins/appdata.cleanup.ng/ignore.list");
+$docker = array("/volumes" => '{"message":"page not found"}');
+$reply = post($asked, $media);
+check("templates: nor any while the plugin can't tell what is in use", strpos($reply, $bare) !== false, $reply);
+$docker = array();
+put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "/mnt/cache/appdata/old/")));
+$reply = post($asked, $media);
+check("templates: a folder is named as its row above shows it", preg_match("#class='acng-path'>([^<]*old[^<]*)<#", $reply, $m) && strpos($reply, "its folder is still there: $m[1]<") !== false, $reply);
+put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$A/old")));
 // /mnt/user0 is the same share without its pools: a container that maps a folder through it uses that folder
 $array = $media + array("app" => "/mnt/user0/appdata/old:/config");
 put("/mnt/user0/appdata/old/live.db", "x");
@@ -192,7 +225,7 @@ unlink("$A/media/link");
 check("scan: nor one a container reaches through a link the array no longer holds", $list === $unsaved, json_encode($list));
 $delete = array("action" => "deleteAppdata", "folders" => array("$A/old"));
 $reply = post($delete, $array);
-check("delete: a folder a container maps through /mnt/user0 is refused", is_file("$A/old/live.db") && strpos($reply, "Mapped into an installed container") !== false, $reply);
+check("delete: a folder a container maps through /mnt/user0 is refused", is_file("$A/old/live.db") && strpos($reply, "\napp is installed and uses this folder, so it was kept.\nWhat to do: To delete it, remove app, or its mapping, first.") !== false, $reply);
 $reply = post($delete, $media);
 clearstatcache();
 check("delete: a folder goes once no container maps it", ! file_exists("$A/old") && $reply === "deleted", $reply);
@@ -211,7 +244,7 @@ $compose("/mnt/user:/data");
 $list = scan($media);
 check("scan: a stopped stack with a whole-share mount is named as a stack, its name as text", $list === array_merge(array($reach("web <b> (Compose stack)")), $rows), json_encode($list));
 // Appdata on an unassigned disk: /mnt/user reaches none of it, unless an appdata share is still there too (its folders are offered as well)
-foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/disks/appdata" => array($reach("krusader, web <b> (Compose stack)"), "$A/media/deep")) as $disk => $expected ) {
+foreach ( array("/mnt/disks/ssd/appdata" => array($reach("krusader")), "/mnt/disks/appdata" => array($reach("web <b> (Compose stack) and krusader", "they use", "them"), "$A/media/deep")) as $disk => $expected ) {
   dockerCfg($disk);
   put("$tpl/my-old.xml", template("old", cfg("Path", "/config", "$disk/old")));
   @mkdir("$disk/old", 0755, true);
@@ -226,10 +259,11 @@ put("$tpl/my-left.xml", template("left", cfg("Path", "/config", "/mnt/user0/appd
 put("$tpl/my-old.xml", template("old", cfg("Path", "/config", $old)));
 foreach ( array("media/deep", "left") as $folder ) @mkdir("/mnt/user0/appdata/$folder", 0755, true);
 foreach ( array($A, "/mnt/cache/appdata") as $view ) {
-  foreach ( array("container" => "Mapped into an installed container", "stack" => "Used by a Compose stack") as $by => $reason ) {
+  $stacks = "A Compose stack uses this folder, so it was kept.";   // also with its container there, which only removing the stack takes away
+  foreach ( array("container" => "app is installed and uses this folder, so it was kept.", "stack" => $stacks, "stack with its container" => $stacks) as $by => $reason ) {
     put("$old/live.db", "x");
-    $compose($by === "stack" ? "$view/old:/config" : "/srv/web:/data");
-    $binds = array("backup" => "$view/media:/media:ro") + ( $by === "container" ? array("app" => "$view/old:/config") : array() );
+    $compose($by === "container" ? "/srv/web:/data" : "$view/old:/config");
+    $binds = array("backup" => "$view/media:/media:ro") + ( $by === "stack" ? array() : array("app" => "$view/old:/config") );
     $list = scan($binds);
     check("scan: with appdata at /mnt/user0, a folder a $by uses through $view is not offered, nor one inside a container's folder there", $list === array("/mnt/user0/appdata/left"), json_encode($list));
     $reply = post(array("action" => "deleteAppdata", "folders" => array($old)), $binds);
@@ -242,8 +276,8 @@ wipe($tpl); wipe($A); wipe("/mnt/user0");
 unlink("/var/log/plugins/compose.manager.plg");
 $vms = "/etc/libvirt/qemu";
 $users = array(   // folder => what a delete of it says
-  "media/deep" => "Mapped into an installed container", "vol dev" => "Used by the Docker volume app_config", "plugged" => "Used by the Docker volume by_plugin", "upper" => "Used by the Docker volume layers", "low, x=1" => "Used by the Docker volume layers",
-  "Ann's VM, v2" => "Used by the VM Home Assistant", "shared" => "Used by the VM Home Assistant", "second" => "Used by the VM Home Assistant", "a, b" => "Used by the VM Home Assistant",
+  "media/deep" => "backup is installed and uses this folder", "vol dev" => "The Docker volume app_config uses this folder", "plugged" => "The Docker volume by_plugin uses this folder", "upper" => "The Docker volume layers uses this folder", "low, x=1" => "The Docker volume layers uses this folder",
+  "Ann's VM, v2" => "The VM Home Assistant uses this folder", "shared" => "The VM Home Assistant uses this folder", "second" => "The VM Home Assistant uses this folder", "a, b" => "The VM Home Assistant uses this folder",
   "docker" => "Docker keeps its own storage in it", "libvirt" => "The VM service keeps its own storage in it", "domains" => "The VM service keeps its own storage in it", "isos" => "The VM service keeps its own storage in it", "drivers" => "The VM service keeps its own storage in it",
 );
 $domainCfg = function($service, $domains = "/mnt/user/appdata/domains/") use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$domains\"\nMEDIADIR=\"$A/isos/\"\nVIRTIOISO=\"$A/drivers/virtio-win.iso\"\n"); };
@@ -274,7 +308,7 @@ foreach ( $users as $folder => $reason ) {
 $scanAll = array("action" => "getOrphanAppdata", "fsscan" => "yes", "stale" => "yes");
 $refuses = function($what, $page, $answer, $templates = true) use ($A, $scanAll) {
   $reply = post($scanAll, array());
-  check("$what: the page offers no folder and says why", strpos($reply, $page) !== false && strpos($reply, "class='appdata'") === false && strpos($reply, "socket") === false, $reply);
+  check("$what: the page offers no folder and says why", strpos($reply, $page) !== false && strpos($reply, "class='appdata") === false && strpos($reply, "socket") === false, $reply);
   check("$what: stale templates are " . ( $templates ? "" : "not " ) . "listed", ( strpos($reply, "my-db.xml") !== false ) === $templates, $reply);
   $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/left")), array());
   check("$what: a delete is refused", is_file("$A/left/live.db") && strpos($reply, $answer) === 0, $reply);
@@ -316,6 +350,17 @@ $refuses("the ignore list can't be read", str_replace("'", "&#039;", $answer), $
 $reply = post(array("action" => "ignorePath", "path" => "$A/left"), array());
 check("ignore: a list that can't be read isn't replaced", $reply === "failed" && is_link($ignoreList), $reply);
 unlink($ignoreList);
+// A stack that can't be read whole may use any folder
+put("/var/log/plugins/compose.manager.plg", "");
+$compose("\${MISSING?}:/data");
+$answer = "A Docker Compose stack can't be fully read, so the plugin can't tell which folders it uses.\n- web <b>";
+$refuses("a stack can't be read", str_replace(array("'", "\n", "<b>"), array("&#039;", "<br />\n", "&lt;b&gt;"), $answer), $answer);
+$cmCfg = "/boot/config/plugins/compose.manager/compose.manager.cfg";
+put($cmCfg, "PROJECTS_FOLDER=\"/mnt/disks/gone\"\n");
+$answer = "Compose Manager's stacks can't be found, so the plugin can't tell which folders they use.\n- Compose Manager: its stacks folder /mnt/disks/gone is missing or can't be read\nWhat to do: Check the stacks folder in Compose Manager's settings, and that its disk is mounted, then try again.";
+$refuses("Compose Manager's stacks can't be found", nl2br(str_replace("'", "&#039;", $answer)), $answer);
+unlink($cmCfg);
+unlink("/var/log/plugins/compose.manager.plg");
 // Docker's or the VMs' storage right in the appdata share: any folder there may be part of it, unless the VMs' own settings can be read
 $shareItself = array("$A/", "/mnt/cache/appdata/", "/mnt/user0/appdata");
 $answer = "Docker keeps its own storage right in the appdata share, so the plugin can't tell which folders are Docker's.";
@@ -339,6 +384,13 @@ foreach ( $shareItself as $share ) {
   $domainCfg("disable", $share);
   $refuses("the VM service is off and keeps its VMs in $share", str_replace("'", "&#039;", $answer), $answer);
 }
+// What the page says about VMs: they are unknown only with the service off after it was set up, so after its image file was made
+foreach ( array("on" => array("enable", true, false), "off" => array("disable", true, true), "off and never set up" => array("disable", false, false)) as $state => list($service, $image, $unknown) ) {
+  $domainCfg($service);
+  if ( ! $image ) unlink("$A/libvirt/libvirt.img");
+  elseif ( ! is_file("$A/libvirt/libvirt.img") ) put("$A/libvirt/libvirt.img", "x");
+  check("page: the VM service is $state: are there VMs it can't check?", appdataCleanupNgVmsUnknown() === $unknown);
+}
 $domainCfg("disable", "/mnt/user/");
 $list = scan($media, "yes");
 check("scan: a VM service that is off and keeps its VMs beside the appdata share blocks nothing", in_array("$A/left", $list, true), json_encode($list));
@@ -349,10 +401,11 @@ posix_seteuid(0);
 rmdir($vms);
 $domainCfg("disable");
 $list = scan($media, "yes");
-check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($unsaved[0], "$A/Ann's VM, v2", "$A/a, b", "$A/left", "$A/low, x=1", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
+$several = "\u{26A0} The plugin can't tell what these are. Look inside before you delete one.";
+check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($several, "$A/Ann's VM, v2", "$A/a, b", "$A/left", "$A/low, x=1", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
 $docker = array("/containers/json?all=1" => '[{"Names":["/web/db","/db"],"Mounts":[]}]', "/volumes" => '{"Volumes":null,"Warnings":null}');   // --link gives db a second name
 $reply = post($scanAll, array());
-check("stale templates: an installed container is known by its own name", strpos($reply, "Stale templates: none") !== false, $reply);
+check("stale templates: an installed container is known by its own name", strpos($reply, "No templates of removed apps found.") !== false, $reply);
 check("scan: with no volumes at all, folders are offered", strpos($reply, "value='$A/left'") !== false, $reply);
 $reply = post(array("action" => "getOrphanAppdata"), array());
 check("stale templates: listed only when asked for", strpos($reply, "acng-templates") === false, $reply);
@@ -383,7 +436,7 @@ $cases = array(   // what => folders there, apps, and the rows: path => app
   "a name that starts with another's" => array(array("plex", "plex-meta"), array("plex" => array("/config" => "$A/plex"), "plex-meta" => array("/config" => "$A/plex-meta")), array("$A/plex-meta" => "plex-meta", "$A/plex" => "plex")),
   "a folder of three apps goes by the first whose own it is" => array(array("shared"), array("a" => array("/x" => "$A/shared"), "b" => array("/config" => "$A/shared"), "c" => array("/config" => "$A/shared")), array("$A/shared" => "b")),
   "or, when it is nobody's own, by the first" => array(array("shared"), array("a" => array("/x" => "$A/shared"), "b" => array("/y" => "$A/shared")), array("$A/shared" => "a")),
-  "one folder by two paths" => array(array("x"), array("app" => array("/config" => "/mnt/cache/appdata/x/", "/data" => "$A/x")), array("/mnt/cache/appdata/x/" => "app")),
+  "one folder by two paths" => array(array("x"), array("app" => array("/config" => "/mnt/cache/appdata/x/", "/data" => "$A/x")), array("$A/x/" => "app")),
   "an app's own folder, not the one in it that it maps too" => array(array("plex/transcode"), array("plex" => array("/config" => "$A/plex", "/transcode" => "$A/plex/transcode")), array("$A/plex" => "plex")),
   "nor one in it that another app maps" => array(array("qbit/scripts", "radarr"), array("qbit" => array("/config" => "$A/qbit"), "radarr" => array("/scripts" => "$A/qbit/scripts", "/config" => "$A/radarr")), array("$A/qbit" => "qbit", "$A/radarr" => "radarr")),
   "nor one beside another app's own that it only borrows" => array(array("kometa/config", "kometa/assets", "cards"), array("cards" => array("/config" => "$A/cards", "/assets" => "$A/kometa/assets"), "kometa" => array("/config" => "$A/kometa/config")),
@@ -393,13 +446,13 @@ $cases = array(   // what => folders there, apps, and the rows: path => app
   "nor beside an own folder that is gone" => array(array("kometa/assets"), array("cards" => array("/assets" => "$A/kometa/assets"), "kometa" => array("/config" => "$A/kometa/config")), array("$A/kometa/assets" => "cards")),
   "a folder with another app's own in it isn't a row yet" => array(array("media/bazarr", "tv/sonarr"), array("media" => array("/config" => "$A/media", "/tv" => "$A/tv"), "bazarr" => array("/config" => "$A/media/bazarr"), "sonarr" => array("/config" => "$A/tv/sonarr")),
     array("$A/media/bazarr" => "bazarr", "$A/tv/sonarr" => "sonarr")),
-  "a folder that is gone isn't a row, nor is a hidden one" => array(array("left", ".Recycle.Bin"), array("gone" => array("/config" => "$A/gone")), array("$A/left" => "leftno template")),
+  "a folder that is gone isn't a row, nor is a hidden one" => array(array("left", ".Recycle.Bin"), array("gone" => array("/config" => "$A/gone")), array("$A/left" => "left")),
   "a path that is gone hides neither the folder it was in nor the one of that name on another pool" => array(array("plex", "web"), array("plex" => array("/config" => "/mnt/old/appdata/plex"), "web" => array("/config" => "$A/web/config")),
-    array("$A/plex" => "plexno template", "$A/web" => "webno template")),
+    array("$A/plex" => "plex", "$A/web" => "web")),
   "nor what another mapping names" => array(array("x"), array("a" => array("/config" => "/mnt/old/appdata/x"), "b" => array("/data" => "$A/x")), array("$A/x" => "b")),
-  "a name with a control character isn't offered: a delete refuses it" => array(array("left", "tab\there"), array(), array("$A/left" => "leftno template")),
+  "a name with a control character isn't offered: a delete refuses it" => array(array("left", "tab\there"), array(), array("$A/left" => "left")),
   "a template without a name" => array(array("x"), array("" => array("/config" => "$A/x")), array("$A/x" => "")),
-  "a mapping without its container side isn't one" => array(array("half"), array("half" => array("" => "$A/half")), array("$A/half" => "halfno template")),
+  "a mapping without its container side isn't one" => array(array("half"), array("half" => array("" => "$A/half")), array("$A/half" => "half")),
 );
 foreach ( $cases as $what => $case ) {
   wipe($A);
@@ -452,15 +505,15 @@ $reply = $delete("$A/real");
 check("link: nothing goes when the share is a link to a folder that isn't appdata", $list === array() && is_file("/mnt/tank/other/real/db") && strpos($reply, "A link on this path leads to /mnt/tank/other/real,") !== false, json_encode($list) . $reply);
 unlink($A); wipe("/mnt/tank/other"); wipe("/mnt/tank/appdata"); wipe("/mnt/user/other");
 
-// A row that names the cache pool: size, tree and delete are those of the whole folder, so through /mnt/user, unless that pool
-// is left out of the user shares or there is no /mnt/user
+// A template that names the cache pool: its row, with size, tree and delete, is about the whole folder, so through /mnt/user, unless
+// that pool is left out of the user shares or there is no /mnt/user
 $pooled = "/mnt/cache/appdata/pooled";
 $templates(array("pooled" => array("/config" => $pooled)));
 foreach ( array("yes" => "$A/pooled", "no" => $pooled) as $shared => $goes ) {
   put("/usr/local/emhttp/state/disks.ini", "[\"disk1\"]\nname=\"disk1\"\nshareEnabled=\"yes\"\n[\"cache\"]\nname=\"cache\"\nshareEnabled=\"$shared\"\n");
   put("$A/pooled/in the share.bin", str_repeat("x", 90000));
   put("$pooled/on the pool.bin", "x");
-  $row = $rows()[$pooled] ?? array("size" => "", "browse" => "", "box" => "");
+  $row = $rows()[$goes] ?? array("size" => "", "browse" => "", "box" => "");
   $size = appdataCleanupNgFormatBytes((int)shell_exec("du -sb '$goes'"));
   check("pool, in the user shares: $shared: a row's size is that of what goes", $row["size"] === $size, "$size " . json_encode($row));
   $tree = post(array("root" => $row["browse"], "dir" => $row["browse"]), array(), "tree.php");
@@ -476,7 +529,7 @@ dockerCfg("/mnt/cache/appdata");
 @mkdir("/mnt/cache/appdata/unsaved");
 $reply = post($scanAll, array());
 $list = array_map(function($row) { return $row["app"]; }, $rows());
-check("no user shares: the folders on the pool are listed", $list === array("/mnt/cache/appdata/pooled" => "pooled", "/mnt/cache/appdata/unsaved" => "unsavedno template") && strpos($reply, "appdata still present") !== false, json_encode($list));
+check("no user shares: the folders on the pool are listed", $list === array("/mnt/cache/appdata/pooled" => "pooled", "/mnt/cache/appdata/unsaved" => "unsaved") && strpos($reply, "its folder is still there: /mnt/cache/appdata/pooled<") !== false, json_encode($list));
 $reply = $delete("/mnt/cache/appdata/pooled");
 clearstatcache();
 check("no user shares: and can be deleted", $reply === "deleted" && ! file_exists("/mnt/cache/appdata/pooled"), $reply);
@@ -505,7 +558,7 @@ foreach ( array("media", "media/bazarr", "media/bazarr/logs") as $folder ) {
 file_put_contents($ignoreList, "$A/media\n");
 dockerCfg("$A/media");   // Unraid's appdata location moved into the ignored folder
 $list = scan(array(), "yes");
-check("ignore: the appdata share itself on the list holds nothing back, and isn't named as a mount", $list === array($unsaved[0], "$A/media/bazarr", "$A/media/jackett"), json_encode($list));
+check("ignore: the appdata share itself on the list holds nothing back, and isn't named as a mount", $list === array($noApps, $several, "$A/media/bazarr", "$A/media/jackett"), json_encode($list));
 unlink($ignoreList);
 dockerCfg($A);
 
@@ -521,7 +574,7 @@ foreach ( $names as $odd => $other ) {
   $list = $rows();
   $row = $list[$shown] ?? array("size" => "", "box" => "", "ignore" => "");
   check("name: $shown shows its own size", $row["size"] !== "" && isset($list["$A/$other"]) && $row["size"] !== $list["$A/$other"]["size"], json_encode($row));
-  check("name: $shown is what its row is called", ( $row["app"] ?? "" ) === substr($shown, strlen("$A/")) . "no template", json_encode($row));
+  check("name: $shown is what its row is called", ( $row["app"] ?? "" ) === substr($shown, strlen("$A/")), json_encode($row));
   $reply = post(array("action" => "ignorePath", "path" => $row["ignore"]), array());
   $list = $rows();
   check("name: $shown is ignored, and only that", $reply === "ok" && ! isset($list[$shown]) && isset($list["$A/$other"]), $reply . json_encode(array_keys($list)));
@@ -735,7 +788,8 @@ $pool(array());
 $before = $pooled();
 file_put_contents("$proc/self/mountinfo", "60 36 0:60 / /mnt/cache/appdata/app/tmp rw - tmpfs none rw\n", FILE_APPEND);
 $reply = $destroy("app");
-check("zfs: another filesystem in it is named, and nothing is gone", $reply === "refused 1 of 1:\n$A/app\nAnother filesystem is mounted inside it.\n- /mnt/cache/appdata/app/tmp\nWhat to do: Unmount or delete that first, then try again." && $pooled() === $before, $reply . $pooled());
+$mounted = "Another disk, share or dataset is mounted in it.\n- %s\nWhat to do: Unmount that first, don't delete what's in it. Then try again.";
+check("zfs: another filesystem in it is named, and nothing is gone", $reply === "refused 1 of 1:\n$A/app\n" . sprintf($mounted, "/mnt/cache/appdata/app/tmp") && $pooled() === $before, $reply . $pooled());
 $pool(array());
 file_put_contents("$proc/self/mountinfo", "60 36 0:60 /  rw - tmpfs none rw\n", FILE_APPEND);   // no mount point in it
 $reply = $destroy("app");
@@ -755,20 +809,54 @@ foreach ( array("a link" => array("$A/left"), "a user share" => array()) as $sha
   if ( $share !== "a link" ) { unlink($A); shell_exec("cp -r /mnt/cache/appdata $A"); }
   foreach ( array("left", "old") as $folder ) @mkdir("$A/$folder");
   $list = scan(array(), "yes");
-  check("zfs: with appdata $share, the folder of an unmounted dataset isn't offered", $list === array_merge(array($unsaved[0], "$A/apple"), $left, array("$A/new", "$A/old", "$A/plain")), json_encode($list));
+  check("zfs: with appdata $share, the folder of an unmounted dataset isn't offered", $list === array_merge(array($noApps, $several, "$A/apple"), $left, array("$A/new", "$A/old", "$A/plain")), json_encode($list));
   $reply = $destroy("my app");
   check("zfs: with appdata $share, nor is it deleted", is_dir("$A/my app") && $reply === "refused 1 of 1:\n$A/my app\nThe ZFS dataset cache/appdata/my app $notMounted cache/appdata/my\\ app, then try again.", $reply);
   $reply = $destroy("left");
   check("zfs: with appdata $share, an empty folder with an unmounted copy on another pool", $reply === ( $left ? "deleted" : "refused 1 of 1:\n$A/left\nThe ZFS dataset backup/appdata/left $notMounted backup/appdata/left, then try again." ), $reply);
 }
+// What a dataset's row says about it
+wipe("/mnt/backup");
+put("$tpl/my-apple.xml", template("apple", cfg("Path", "/config", "$A/apple")));
+$reply = post(array("action" => "getOrphanAppdata", "fsscan" => "yes"), array("web" => "/srv/web:/data"));
+$badge = function($name) { return "<span class='acng-zfs' title='ZFS dataset cache/appdata/$name. Deleting it also deletes any snapshots of it.'>ZFS</span>"; };
+foreach ( array("apple" => array("", "Any snapshots of it are deleted too.", true), "new" => array(" acng-look", "The plugin can&#039;t tell what this is. Any snapshots of it are deleted too.", true), "plain" => array(" acng-look", "The plugin can&#039;t tell what this is.", false)) as $name => list($look, $warning, $zfs) ) {
+  $box = "class='appdata$look' value='" . rawurlencode("$A/") . "$name' data-warning='$warning'" . ( $zfs ? " data-zfs='1'" : "" ) . "><span class='acng-app'>$name" . ( $zfs ? $badge($name) : "" ) . "</span>";
+  check("zfs: the row of $name says what a delete of it takes", strpos(str_replace("%2F", "/", $reply), str_replace("%2F", "/", $box)) !== false, $reply);
+}
+wipe($tpl);
+// A share can show one folder from several places. When one of them is a dataset, or something is mounted in the folder, the refusal names them
+$pool(array());
+put("/mnt/tank/appdata/apple/data", "x");
+$reply = $destroy("apple");
+check("delete: a folder on two disks, on one of them a dataset", $reply === "refused 1 of 1:\n$A/apple\nIt is on more than one disk, and part of it is a ZFS dataset.\n- /mnt/cache/appdata/apple (a ZFS dataset)\n- /mnt/tank/appdata/apple\nWhat to do: Delete the ones you don't need yourself."
+  && is_file("/mnt/tank/appdata/apple/data") && strpos($pooled(), "cache/appdata/apple\tyes") !== false, $reply);
+file_put_contents("$proc/self/mountinfo", "61 36 0:61 / /mnt/tank/appdata/apple/nas rw - fuse.rclone nas: rw\n", FILE_APPEND);
+$reply = $destroy("apple");
+check("delete: with a network share mounted in one of the two, that comes first", $reply === "refused 1 of 1:\n$A/apple\n" . sprintf($mounted, "/mnt/tank/appdata/apple/nas"), $reply);
+foreach ( array("/mnt/cache/appdata/plain", "/mnt/tank/appdata/plain/nas") as $at ) {
+  $pool(array());
+  foreach ( array("cache", "tank") as $disk ) put("/mnt/$disk/appdata/plain/data", "x");
+  file_put_contents("$proc/self/mountinfo", "61 36 0:61 / $at rw - fuse.rclone nas: rw\n", FILE_APPEND);
+  $reply = $destroy("plain");
+  check("delete: a plain folder with a mount at $at", $reply === "refused 1 of 1:\n$A/plain\n" . sprintf($mounted, $at) && is_file("$A/plain/data"), $reply);
+}
+$pool(array());
+put("$proc/self/mountinfo", "");
+$reply = $destroy("plain");
+check("delete: nothing goes while the mounts can't be read", $reply === "refused 1 of 1:\n$A/plain\nThe mount table can't be read, so a mount in it can't be ruled out.\nWhat to do: Try again." && is_file("$A/plain/data"), $reply);
+foreach ( array("disk1", "disk11", "user") as $disk ) @mkdir("/tmp/acng-pool/mnt/$disk/appdata/x", 0755, true);
+$copies = function($folder) { return appdataCleanupNgFolderCopies($folder, "/tmp/acng-pool/mnt"); };
+check("only a folder of the user share is looked for on every disk", $copies("/mnt/user/appdata/x") === array("/tmp/acng-pool/mnt/disk1/appdata/x", "/tmp/acng-pool/mnt/disk11/appdata/x") && $copies("/mnt/disk1/appdata/x") === array());
+check("a file system of its own is told from a plain folder", appdataCleanupNgIsMountPoint("/dev/shm") && ! appdataCleanupNgIsMountPoint("/tmp"));
 // Through /mnt/user0 a disk's folder is part of the folder, a pool's isn't
 dockerCfg("/mnt/user0/appdata");
 wipe($A); wipe("/mnt/user0");
-@mkdir("/mnt/disk1/appdata", 0755, true);
+foreach ( array("backup", "disk1") as $disk ) @mkdir("/mnt/$disk/appdata", 0755, true);
 $pool(array("disk1/appdata/left" => array("mounted" => "no"), "backup/appdata/old" => array("mounted" => "no")));
 foreach ( array("left", "old") as $folder ) @mkdir("/mnt/user0/appdata/$folder", 0755, true);
 $list = scan(array(), "yes");
-check("zfs: with appdata at /mnt/user0, the folder of an unmounted dataset on a disk isn't offered, one with a copy on a pool is", $list === array($unsaved[0], "/mnt/user0/appdata/old", "/mnt/cache/appdata/app", "/mnt/cache/appdata/apple"), json_encode($list));
+check("zfs: with appdata at /mnt/user0, the folder of an unmounted dataset on a disk isn't offered, one with a copy on a pool is", $list === array($noApps, $several, "/mnt/user0/appdata/old", "/mnt/cache/appdata/app", "/mnt/cache/appdata/apple"), json_encode($list));
 foreach ( array("left" => "refused 1 of 1:\n/mnt/user0/appdata/left\nThe ZFS dataset disk1/appdata/left $notMounted disk1/appdata/left, then try again.", "old" => "deleted") as $folder => $says ) {
   $reply = post(array("action" => "deleteAppdata", "folders" => array("/mnt/user0/appdata/$folder")), array());
   check("zfs: with appdata at /mnt/user0, a delete of $folder", $reply === $says, $reply);

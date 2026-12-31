@@ -25,75 +25,59 @@ case 'getOrphanAppdata':
     echo "<div class='acng-empty'>Docker isn't running (or its engine can't be reached), so in-use appdata can't be determined. Nothing is being offered, to avoid deleting folders that are actually in use. Reload once Docker is responsive.</div>";
     break;
   }
-  # opt-in: stale templates (saved templates with no installed container), which only the containers decide
-  $staleList = getPost("stale","no") === "yes" ? appdataCleanupNgStaleList(array_keys($containers)) : "";
+  # opt-in: the saved templates with no installed container, which only the containers decide
+  $stale = getPost("stale","no") === "yes";
   $users = appdataCleanupNgFolderUsers($containers,$why);
   if ( $users === null ) {
     appdataCleanupNgLog("scan offered nothing (fail closed): ".$why,LOG_WARNING);
-    echo "<div class='acng-empty'>".nl2br(appdataCleanupNgHtml($why))."</div>".$staleList;
+    echo "<div class='acng-empty'>".nl2br(appdataCleanupNgHtml($why))."</div>".( $stale ? appdataCleanupNgStaleList(array_keys($containers)) : "" );
     break;
   }
-  # folders claimed by docker-compose stacks (Compose Manager), incl. 'down' stacks, are in use too
-  $composeProtected = appdataCleanupNgInUseByStacks($composeUncertain,$composeRootBound);
   $inUse = appdataCleanupNgInUse($users);
-  $taken = $composeProtected + $inUse;
   $named = appdataCleanupNgTemplateFolders($all_files);
-  $availableVolumes = appdataCleanupNgWithoutNested(appdataCleanupNgFree(appdataCleanupNgWithoutBorrowed($named),$taken));
-
-  # opt-in: filesystem scan for template-less folders not covered by any template, container, or compose stack
-  $fsOrphans = array();
-  $fsScanSkipped = "";
-  if ( getPost("fsscan","no") === "yes" ) {
-    if ( $composeUncertain ) {
-      $fsScanSkipped = appdataCleanupNgExplain("","A Docker Compose stack can't be fully read, so the scan can't tell which folders are in use","Fix or remove the stack in Compose Manager",$composeUncertain);
-      appdataCleanupNgLog("fsscan skipped (fail closed): ".$fsScanSkipped,LOG_WARNING);
-    } else $fsOrphans = appdataCleanupNgFree(appdataCleanupNgTopFolders(),$taken + $named);
-  }
+  $availableVolumes = appdataCleanupNgWithoutNested(appdataCleanupNgFree(appdataCleanupNgWithoutBorrowed($named),$inUse));
+  # the other folders in the appdata share that nothing uses: listed only when asked for, as no template says what they are
+  $unknown = appdataCleanupNgFree(appdataCleanupNgTopFolders(),$inUse + $named);
+  $fsOrphans = getPost("fsscan","no") === "yes" ? $unknown : array();
 
   # log one line per scan so "nothing showed up" is diagnosable without UI noise
   $others = array();   # what else than containers holds folders back
   foreach ( $inUse as $path => $user ) if ( ! isset($containers[$user['name']]) && appdataCleanupNgPathWithinAppdata($path) ) $others[$user['name']] = true;
-  appdataCleanupNgLog(sprintf("scan - templates=%d, docker_containers=%d, compose_protected=%d, also_in_use_by=%s, offered=%d, fs_offered=%d%s",
-    count($all_files), count($containers), count($composeProtected), $others ? implode(" + ",array_keys($others)) : "none", count($availableVolumes), count($fsOrphans),
+  appdataCleanupNgLog(sprintf("scan - templates=%d, docker_containers=%d, also_in_use_by=%s, offered=%d, fs_offered=%d%s",
+    count($all_files), count($containers), $others ? implode(" + ",array_keys($others)) : "none", count($availableVolumes), count($fsOrphans),
     is_dir("/var/lib/docker/tmp") ? "" : " [docker service not running]"));
 
-  $renderRow = function($volume,$noTemplate=false) {
+  $renderRow = function($volume,$known=true) use ($containers) {
     $folder = appdataCleanupNgWholeFolder($volume['HostDir']);   # what a delete takes
     $sizeLabel = appdataCleanupNgFormatBytes(appdataCleanupNgFolderSizeBytes($folder));
     $zfs = appdataCleanupNgResolveZfsDataset($folder);
-    $badges = "";
-    if ( $zfs !== "" ) $badges .= "<span class='acng-zfs' title='ZFS dataset: ".appdataCleanupNgHtml($zfs)."'>ZFS</span>";
-    if ( $noTemplate ) $badges .= "<span class='acng-notpl' title='No saved template references this folder'>no template</span>";
-    $posted = appdataCleanupNgUrlPath($folder);
-    $zfsAttr = $zfs !== "" ? " data-zfs='1'" : "";
+    $path = appdataCleanupNgUrlPath($folder);
+    $lookFirst = $known && $containers ? "" : " acng-look";   # Select All leaves it out
+    $warning = trim(( $known ? "" : "The plugin can't tell what this is. " ).( $zfs === "" ? "" : "Any snapshots of it are deleted too." ));
     return "<div class='acng-row'>"
          . "<label class='acng-rowmain'>"
-         . "<input type='checkbox' class='appdata' value='".$posted."'".$zfsAttr.">"
-         . "<span class='acng-app'>".appdataCleanupNgHtml($volume['Name']).$badges."</span>"
-         . "<span class='acng-path'>".appdataCleanupNgHtml($volume['HostDir'])."</span>"
+         . "<input type='checkbox' class='appdata".$lookFirst."' value='".$path."' data-warning='".appdataCleanupNgHtml($warning)."'".( $zfs === "" ? "" : " data-zfs='1'" ).">"
+         . "<span class='acng-app'>".appdataCleanupNgHtml($volume['Name']).( $zfs === "" ? "" : "<span class='acng-zfs' title='ZFS dataset ".appdataCleanupNgHtml($zfs).". Deleting it also deletes any snapshots of it.'>ZFS</span>" )."</span>"
+         . "<span class='acng-path'>".appdataCleanupNgHtml($folder)."</span>"
          . "<span class='acng-size'>".appdataCleanupNgHtml($sizeLabel)."</span>"
          . "</label>"
-         . "<a href='#' class='acng-browse' data-path='".$posted."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
-         . "<span class='acng-ignore' data-path='".$posted."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
+         . "<a href='#' class='acng-browse' data-path='".$path."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
+         . "<span class='acng-ignore' data-path='".$path."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
          . "</div>";
   };
+  $section = function($text) { return "<div class='acng-section'>&#9888; ".appdataCleanupNgHtml($text)."</div>"; };
 
-  if ( $fsScanSkipped !== "" ) {
-    echo "<div class='acng-empty'>&#9888; ".nl2br(appdataCleanupNgHtml($fsScanSkipped))."</div>";
-  }
-  if ( empty($availableVolumes) && empty($fsOrphans) ) {
-    echo "<div class='acng-empty'>No orphaned appdata folders found.</div>";
+  if ( ! $availableVolumes && ! $fsOrphans ) {
+    echo "<div class='acng-empty'>No leftover folders found.".( $unknown ? " The first box above lists ".count($unknown)." more that the plugin can't match to an app." : "" )."</div>";
   } else {
     echo "<div class='acng-list'>";
-    # what can reach a whole appdata root is named here: whether it uses one of the folders can't be told
-    $stacks = array_map(function($name) { return $name." (Compose stack)"; },$composeRootBound);
-    $rootMounters = array_merge(appdataCleanupNgRootMounters($users),$stacks);
-    if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".appdataCleanupNgHtml(implode(", ",$rootMounters))." can reach appdata folders through a whole-share mount. Check that none of these folders is theirs.</div>";
+    if ( ! $containers ) echo $section("Docker has no apps right now, so every app's folder looks left over. Setting Docker up again? Install your apps first.");
+    $rootMounters = appdataCleanupNgRootMounters($users);
+    $one = count($rootMounters) === 1;
+    if ( $rootMounters ) echo $section(appdataCleanupNgAnd($rootMounters)." can open all of appdata, so the plugin can't tell if ".( $one ? "it uses" : "they use" )." a folder below. Keep any folder you set ".( $one ? $rootMounters[0] : "them" )." to use.");
     foreach ($availableVolumes as $volume) echo $renderRow($volume);
-    if ( ! empty($fsOrphans) ) {
-      echo "<div class='acng-section'>&#9888; No saved template &mdash; found by filesystem scan. Verify carefully before deleting.</div>";
-      foreach ($fsOrphans as $volume) echo $renderRow($volume,true);
-    }
+    if ( $fsOrphans ) echo $section(count($fsOrphans) === 1 ? "The plugin can't tell what this is. Look inside before you delete it." : "The plugin can't tell what these are. Look inside before you delete one.");
+    foreach ($fsOrphans as $volume) echo $renderRow($volume,false);
     echo "</div>";
   }
 
@@ -102,12 +86,12 @@ case 'getOrphanAppdata':
     echo "<div class='acng-ignored'><div class='acng-sub'>Ignored (never offered):</div>";
     foreach ($ignored as $ip) {
       echo "<div class='acng-irow'><span class='acng-ipath'>".appdataCleanupNgHtml($ip)."</span>"
-         . "<span class='acng-unignore' data-path='".appdataCleanupNgUrlPath($ip)."' onclick='unignoreThis(this)'>remove</span></div>";
+         . "<span class='acng-unignore' data-path='".appdataCleanupNgUrlPath($ip)."' onclick='unignoreThis(this)'>offer again</span></div>";
     }
     echo "</div>";
   }
 
-  echo $staleList;
+  if ( $stale ) echo appdataCleanupNgStaleList(array_keys($containers),$availableVolumes);
   break;
 
 case "deleteAppdata":
@@ -126,15 +110,8 @@ case "deleteAppdata":
     echo $why; break;
   }
   # The scan that produced these paths is a snapshot; a container can start before the user
-  # confirms. Re-check against what uses folders now and the compose set instead of trusting it.
-  $inUseNow = appdataCleanupNgInUseByStacks($composeUncertainDel) + appdataCleanupNgInUse($users);
-  # fail closed: a stack that can't be fully read (see appdataCleanupNgComposeReferencedPaths) means the
-  # protected set is incomplete, so we cannot prove a stopped stack is not being deleted
-  if ( $composeUncertainDel ) {
-    appdataCleanupNgLog("deleteAppdata refused: compose protection incomplete (".implode("; ",$composeUncertainDel).")",LOG_WARNING);
-    echo appdataCleanupNgExplain("","A Docker Compose stack can't be fully read, so a stopped stack can't be ruled out","Fix or remove the stack in Compose Manager, then try again",$composeUncertainDel);
-    break;
-  }
+  # confirms. Re-check against what uses folders now instead of trusting it.
+  $inUseNow = appdataCleanupNgInUse($users);
   $refused = array();
   $partly = 0;   # folders a delete got partway through: they are listed, but not counted as untouched
   foreach ($folders as $path) {
@@ -148,7 +125,7 @@ case "deleteAppdata":
     $dataset = appdataCleanupNgResolveZfsDataset($real);
     if ( $dataset !== "" ) {
       if ( ! $zfsEnabled ) {
-        $refused[] = appdataCleanupNgExplain($path,"A ZFS dataset, and ZFS dataset deletion is off","Tick \"Allow ZFS dataset deletion\" in the Danger Zone, then try again");
+        $refused[] = appdataCleanupNgExplain($path,"A ZFS dataset, and the box for those isn't ticked","Tick \"Also delete folders marked ZFS\", then try again");
         continue;
       }
       $why = appdataCleanupNgZfsDestroy($dataset);
@@ -156,16 +133,16 @@ case "deleteAppdata":
       if ( $why ) $refused[] = appdataCleanupNgExplain($path,$why['problem'],$why['next'],$why['details'] ?? array());
       continue;
     }
-    # never rm -rf across a mount boundary that isn't a recognized dataset
-    if ( appdataCleanupNgIsMountPoint($real) ) {
-      $refused[] = appdataCleanupNgExplain($path,"A mount point (a share, disk or remote mount), not a ZFS dataset this plugin knows","Unmount it first, or delete it yourself");
+    # rm -rf would also empty a filesystem mounted at the folder or in it (a remote share, a child dataset, a bind mount)
+    $mounts = appdataCleanupNgMountsInside($real);
+    if ( $mounts === null ) { $refused[] = appdataCleanupNgExplain($path,"The mount table can't be read, so a mount in it can't be ruled out","Try again"); continue; }
+    if ( $mounts ) {
+      $why = appdataCleanupNgMountedIn($real,$mounts);
+      $refused[] = appdataCleanupNgExplain($path,$why['problem'],$why['next'],$why['details']);
       continue;
     }
-    # rm -rf would also empty a filesystem mounted further inside (a child dataset, a bind mount)
-    $inner = appdataCleanupNgMountsInside($real);
-    if ( $inner === null || $inner ) {
-      $refused[] = $inner === null ? appdataCleanupNgExplain($path,"The mount table can't be read, so a mount inside it can't be ruled out","Try again")
-        : appdataCleanupNgExplain($path,"Another filesystem is mounted inside it","Unmount or delete that first, then try again",array($inner[0]));
+    if ( appdataCleanupNgIsMountPoint($real) ) {   # and the mount table doesn't have it
+      $refused[] = appdataCleanupNgExplain($path,"It is a Btrfs subvolume, not a plain folder","Delete it yourself, if nothing needs it");
       continue;
     }
     $rmOut = array(); $rmRc = 1;
@@ -219,7 +196,7 @@ case "deleteTemplates":
   foreach ( $files as $f ) {
     $f = (string)$f;
     if ( appdataCleanupNgHasControlChars($f) ) { $refusedTpl[] = appdataCleanupNgExplain("(invalid template path)","The page sent a path with control characters","Reload the page and try again"); continue; }
-    if ( ! isset($staleFiles[$f]) ) { $refusedTpl[] = appdataCleanupNgExplain(basename($f),"Not a stale template any more","Reload the page"); continue; }
+    if ( ! isset($staleFiles[$f]) ) { $refusedTpl[] = appdataCleanupNgExplain(basename($f),"It is gone, or its app is installed now","Reload the page"); continue; }
     if ( appdataCleanupNgDeleteTemplate($f) ) $n++;
     else $refusedTpl[] = appdataCleanupNgExplain(basename($f),"Delete failed","Check the System Log, then try again");
   }

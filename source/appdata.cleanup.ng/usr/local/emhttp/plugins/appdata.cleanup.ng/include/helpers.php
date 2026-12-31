@@ -259,8 +259,9 @@ function appdataCleanupNgNotShareMounts() {
   return array("user","user0","disks","remotes","rootsharecache","addons",".","..");
 }
 
-# where a /mnt/user folder physically is: the same path on each pool and array disk that has it
+# where a /mnt/user folder physically is: the same path on each pool and array disk that has it; empty for any other path
 function appdataCleanupNgFolderCopies($userPath,$mnt="/mnt") {
+  if ( strpos($userPath,"/mnt/user/") !== 0 ) return array();
   $rest = substr($userPath,strlen("/mnt/user"));
   $copies = array();
   foreach ( (array)@scandir($mnt) as $e ) {
@@ -285,6 +286,17 @@ function appdataCleanupNgMountsInside($dir,$mountinfo="/proc/self/mountinfo") {
     if ( strpos($at."/",$d."/") === 0 ) $inside[] = $mp;
   }
   return $inside;
+}
+
+# why $folder stays when these $mounts are in it: the problem, next step and details of a refusal (see appdataCleanupNgExplain).
+# A /mnt/user folder can be in several places, and one of those can be a dataset
+function appdataCleanupNgMountedIn($folder,$mounts) {
+  $parts = appdataCleanupNgFolderCopies($folder);
+  $datasets = array_intersect($parts,array_keys(appdataCleanupNgZfsDatasetMap()));
+  $others = array_diff($mounts,$datasets);
+  if ( $others ) return array("problem"=>"Another disk, share or dataset is mounted in it","next"=>"Unmount that first, don't delete what's in it. Then try again","details"=>array_values($others));
+  $details = array_map(function($part) use ($datasets) { return $part.( in_array($part,$datasets,true) ? " (a ZFS dataset)" : "" ); },$parts);
+  return array("problem"=>"It is on more than one disk, and part of it is a ZFS dataset","next"=>"Delete the ones you don't need yourself","details"=>$details);
 }
 
 function appdataCleanupNgIsMountPoint($path) {
@@ -409,24 +421,24 @@ function appdataCleanupNgStaleTemplates($installedNames) {
   return $stale;
 }
 
-# the page's list of them
-function appdataCleanupNgStaleList($installedNames) {
+# the page's list of them. One whose folder is in $offered, the rows above by canonical path, names it: its delete's question says to delete that first
+function appdataCleanupNgStaleList($installedNames,$offered = array()) {
   $stale = appdataCleanupNgStaleTemplates($installedNames);
-  if ( empty($stale) ) return "<div class='acng-templates'><div class='acng-sub'>Stale templates: none found.</div></div>";
+  if ( empty($stale) ) return "<div class='acng-templates'><div class='acng-sub'>No templates of removed apps found.</div></div>";
   $rows = "";
   foreach ( $stale as $t ) {
-    $exists = $t['appdata'] !== "" && is_dir(appdataCleanupNgWholeFolder($t['appdata']));
+    $row = $offered[appdataCleanupNgCanon($t['appdata'])] ?? null;
     $h = appdataCleanupNgHtml($t['file']);
     $rows .= "<div class='acng-irow'><label class='acng-rowmain'>"
-       . "<input type='checkbox' class='staletpl' value='".$h."'>"
+       . "<input type='checkbox' class='staletpl' value='".$h."'".( $row ? " data-folder='1'" : "" ).">"
        . "<span class='acng-tname'>".appdataCleanupNgHtml($t['name'])."</span>"
-       . "<span class='acng-ipath'>".appdataCleanupNgHtml(basename($t['file'])).($exists ? " &middot; appdata still present" : "")."</span>"
+       . "<span class='acng-ipath'>".appdataCleanupNgHtml(basename($t['file'])).( $row ? " &middot; its folder is still there: ".appdataCleanupNgHtml(appdataCleanupNgWholeFolder($row['HostDir'])) : "" )."</span>"
        . "</label></div>";
   }
-  return "<div class='acng-templates'><div class='acng-sub'>&#9888; Stale templates (no installed container) &mdash; deleting removes the saved container config only:</div>"
+  return "<div class='acng-templates'><div class='acng-sub'>Your saved settings (templates) for apps that aren't installed. Keep one if you may install that app again.</div>"
      . $rows
      . "<div class='acng-toolbar' style='margin-top:10px'>"
-     . "<input type='button' onclick='toggleSelectAllTemplates(this);' value='Select All' id='selectAllTpl'>"
+     . ( $installedNames ? "<input type='button' onclick='toggleSelectAllTemplates(this);' value='Select All' id='selectAllTpl'>" : "" )   # with no app installed at all, each one takes a look first
      . "<input type='button' class='acng-tpl-delete' onclick='deleteSelectedTemplates();' value='Delete Selected Templates'>"
      . "</div></div>";
 }
@@ -456,7 +468,7 @@ function appdataCleanupNgBuildDiagnostics() {
   $plg = @file_get_contents("/boot/config/plugins/appdata.cleanup.ng.plg");
   $ver = ( $plg && preg_match('/<!ENTITY version\s+"([^"]+)"/',$plg,$m) ) ? $m[1] : "unknown";
   $cm = appdataCleanupNgComposeProjectsDir($cmWhy);
-  $prot = appdataCleanupNgComposeReferencedPaths($unreadable);
+  $prot = appdataCleanupNgComposeReferencedPaths($unreadable) ?? array();
 
   $out = array();
   $out[] = "=== Appdata Cleanup NG diagnostics ===";
@@ -1097,6 +1109,12 @@ function appdataCleanupNgComposeProtectConfig($config,$files,$envs,&$protected,&
   return $trusted;
 }
 
+# $names as part of a sentence: a, b and c
+function appdataCleanupNgAnd($names) {
+  $last = array_pop($names);
+  return implode(", ",$names).( $names ? " and " : "" ).$last;
+}
+
 # a problem as the page shows it, one line each: the path (if any), what is wrong, "- " details, then "What to do: "
 function appdataCleanupNgExplain($path,$problem,$next,$details=array()) {
   $lines = array();
@@ -1143,12 +1161,13 @@ function appdataCleanupNgComposeStackFolders(&$projectsDir,&$why = null) {
   return $folders;
 }
 
+# the appdata folders that Compose Manager's stacks use; null when its stacks can't be found
 function appdataCleanupNgComposeReferencedPaths(&$uncertain = null, &$rootBound = null) {
   $rootBound = array();   # stacks that bind a whole appdata root, so they can reach every folder
   $uncertain = array();   # "stack: why" for each stack that can't be fully read -> callers must fail closed
   if ( ! appdataCleanupNgComposeManagerInstalled() || ! appdataCleanupNgAppdataRoots() ) return array();
   $stacks = appdataCleanupNgComposeStackFolders($projectsDir,$why);
-  if ( $stacks === null ) { $uncertain[] = $why; return array(); }
+  if ( $stacks === null ) { $uncertain[] = $why; return null; }
   $protected = array();
   appdataCleanupNgProtectFolderOf($protected,$projectsDir);   # the stacks folder itself, when it sits in appdata
   foreach ( $stacks as $proj ) {
