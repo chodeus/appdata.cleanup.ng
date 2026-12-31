@@ -2,7 +2,7 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
-## Unreleased
+## 2026.12.31.1 (beta)
 
 - New: Browse a listed folder and preview its files before you delete it (Joly0)
 - Improved: Apps that can open all of appdata are named once, above the list (Joly0)

@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "appdata.cleanup.ng">
 <!ENTITY author    "chodeus">
-<!ENTITY version   "2026.11.06">
-<!ENTITY md5       "481da365d3c3af5db58cb9d626cb6b13">
+<!ENTITY version   "2026.12.31.1">
+<!ENTITY md5       "9349c4f55913d7110d3d19920e075e25">
 <!ENTITY launch    "Settings/CleanUpAppdata">
 <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
 <!ENTITY github    "chodeus/appdata.cleanup.ng">
@@ -15,6 +15,18 @@
 <CHANGES>
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
+
+###2026.12.31.1
+- New: Browse a listed folder and preview its files before you delete it (Joly0)
+- Improved: Apps that can open all of appdata are named once, above the list (Joly0)
+- Improved: The page says what it checks, what it can't, and what a delete takes
+- Improved: Deleting templates says what you lose
+- Fixed: Folders used by VMs, Docker volumes or any installed container are no longer offered
+- Fixed: Links are never followed, and an ignored folder stays with everything in it
+- Fixed: When an app has a ZFS folder open, its snapshots stay and the app is named
+- Fixed: Nothing is offered when Docker or a Compose stack can't be read completely
+- Fixed: Apps that share one parent folder are each listed
+- Fixed: The plugin works with user shares turned off
 
 ###2026.11.06
 - A stopped Compose stack's folders are no longer offered for deletion
