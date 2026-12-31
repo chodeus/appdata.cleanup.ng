@@ -301,11 +301,12 @@ function appdataCleanupNgMountedIn($folder,$mounts) {
   return array("problem"=>"It is on more than one disk, and part of it is a ZFS dataset","next"=>"Delete the ones you don't need yourself","details"=>$details);
 }
 
-# a Btrfs subvolume that can only be read, like most snapshots: rm can't remove it. It has a device number of its own, and no line in the mount table
-function appdataCleanupNgIsReadOnlySubvolume($path) {
-  $parent = dirname($path);
-  $stat = @stat($path); $parentStat = @stat($parent);
-  return $stat && $parentStat && $stat['dev'] !== $parentStat['dev'] && ! is_writable($path) && is_writable($parent);
+# the first Btrfs subvolume at or in $folder that can only be read, like most snapshots, or "": rm would take the rest and fail on it.
+# The top folder of a subvolume always has inode 256, and it has no line in the mount table
+function appdataCleanupNgReadOnlySubvolume($folder,$inode=256) {
+  $places = appdataCleanupNgFolderCopies($folder) ?: array($folder);
+  $found = (string)@exec("find ".implode(" ",array_map("appdataCleanupNgShellPath",$places))." -inum ".$inode." ! -writable -print -quit 2>/dev/null");
+  return $found !== "" && is_writable(dirname($found)) ? $found : "";   # on a pool that is all read-only, rm gives the reason
 }
 
 # where each ZFS dataset is mounted right now (dataset => mount points), from the mount table; null when it can't be read
