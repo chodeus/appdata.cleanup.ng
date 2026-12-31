@@ -57,8 +57,8 @@ function appdataCleanupNgVms($needed) {
     preg_match_all('#/mnt/[^\'"<>\n]*#',$xml,$values);   # inside a value libvirt writes these as entities
     foreach ( $values[0] as $value ) {
       $value = html_entity_decode($value,ENT_QUOTES|ENT_XML1);
-      preg_match_all('#/mnt/[^,]*#',$value,$options);   # a qemu argument lists its options with commas; a file name may hold one
-      $paths = array_merge($paths,array($value),$options[0]);
+      preg_match_all('#/mnt/(?:[^,]|,,)*#',$value,$options);   # a qemu argument lists its options with commas, and doubles one in a name
+      $paths = array_merge($paths,array($value),str_replace(",,",",",$options[0]));
     }
     $vms[substr($file,0,-4)] = $paths;
   }
@@ -93,9 +93,10 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   };
   foreach ( $containers as $name => $paths ) $add($name,$paths,"Mapped into an installed container","Remove the container, or change its mapping, first");
   foreach ( (array)$volumes['Volumes'] as $volume ) {
-    # its folder is where a volume plugin mounts it, or in an option: a bind's "device", or the list in an overlay's "o"
+    # its folder is where a volume plugin mounts it, or in an option: a bind's "device", or the list in an overlay's "o" (\, and \: are part of a name)
     $options = (array)($volume['Options'] ?? array());
-    $paths = array_merge(array($volume['Mountpoint'] ?? ""),array_values($options),preg_split('/[,:=]/',(string)($options['o'] ?? "")));
+    preg_match_all('#/(?:[^,:\\\\]|\\\\.)*#',(string)($options['o'] ?? ""),$listed);
+    $paths = array_merge(array($volume['Mountpoint'] ?? ""),array_values($options),preg_replace('/\\\\(.)/','$1',$listed[0]));
     $name = $volume['Name'] ?? "";
     $add($name." (Docker volume)",$paths,"Used by the Docker volume ".$name,"If nothing needs it any more, run docker volume rm ".$name.", then try again");
   }

@@ -235,19 +235,19 @@ wipe($tpl); wipe($A); wipe("/mnt/user0");
 unlink("/var/log/plugins/compose.manager.plg");
 $vms = "/etc/libvirt/qemu";
 $users = array(   // folder => what a delete of it says
-  "media/deep" => "Mapped into an installed container", "vol dev" => "Used by the Docker volume app_config", "plugged" => "Used by the Docker volume by_plugin", "upper" => "Used by the Docker volume layers",
-  "Ann's VM, v2" => "Used by the VM Home Assistant", "shared" => "Used by the VM Home Assistant", "second" => "Used by the VM Home Assistant",
+  "media/deep" => "Mapped into an installed container", "vol dev" => "Used by the Docker volume app_config", "plugged" => "Used by the Docker volume by_plugin", "upper" => "Used by the Docker volume layers", "low, x=1" => "Used by the Docker volume layers",
+  "Ann's VM, v2" => "Used by the VM Home Assistant", "shared" => "Used by the VM Home Assistant", "second" => "Used by the VM Home Assistant", "a, b" => "Used by the VM Home Assistant",
   "docker" => "Docker keeps its own storage in it", "libvirt" => "The VM service keeps its own storage in it", "domains" => "The VM service keeps its own storage in it", "isos" => "The VM service keeps its own storage in it", "drivers" => "The VM service keeps its own storage in it",
 );
 $domainCfg = function($service, $domains = "/mnt/user/appdata/domains/") use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$domains\"\nMEDIADIR=\"$A/isos/\"\nVIRTIOISO=\"$A/drivers/virtio-win.iso\"\n"); };
 $domainCfg("enable");
 dockerCfg($A, "$A/docker/docker.img");
-put("$vms/Home Assistant.xml", "<domain type='kvm'>\n  <source file='$A/Ann&apos;s VM, v2/haos.qcow2'/>\n  <source dir='/mnt/user/'/>\n  <qemu:arg value='local,path=$A/shared,tag=x,path=$A/second,ro'/>\n</domain>\n");
+put("$vms/Home Assistant.xml", "<domain type='kvm'>\n  <source file='$A/Ann&apos;s VM, v2/haos.qcow2'/>\n  <source dir='/mnt/user/'/>\n  <qemu:arg value='local,path=$A/shared,tag=x,path=$A/second,ro,path=$A/a,, b,ro'/>\n</domain>\n");
 $docker["/volumes"] = json_encode(array("Warnings" => null, "Volumes" => array(
   array("Name" => "elsewhere", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/elsewhere/_data", "Options" => null),
   array("Name" => "app_config", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/app_config/_data", "Options" => array("device" => "$A/vol dev", "o" => "bind", "type" => "none")),
   array("Name" => "by_plugin", "Driver" => "local-persist", "Mountpoint" => "$A/plugged", "Options" => null),
-  array("Name" => "layers", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/layers/_data", "Options" => array("device" => "overlay", "o" => "lowerdir=/srv/a:/srv/b,upperdir=$A/upper,workdir=/srv/w", "type" => "overlay")),
+  array("Name" => "layers", "Driver" => "local", "Mountpoint" => "/var/lib/docker/volumes/layers/_data", "Options" => array("device" => "overlay", "o" => "lowerdir=/srv/a:$A/low\\, x=1,upperdir=$A/upper,workdir=/srv/w", "type" => "overlay")),
 )));
 foreach ( array_merge(array_keys($users), array("left")) as $i => $folder ) {
   put("$A/$folder/live.db", "x");
@@ -333,7 +333,7 @@ $list = scan($media, "yes");
 check("scan: a VM service that is off and keeps its VMs beside the appdata share blocks nothing", in_array("$A/left", $list, true), json_encode($list));
 $domainCfg("disable");
 $list = scan($media, "yes");
-check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($unsaved[0], "$A/Ann's VM, v2", "$A/left", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
+check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($unsaved[0], "$A/Ann's VM, v2", "$A/a, b", "$A/left", "$A/low, x=1", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
 $docker = array("/containers/json?all=1" => '[{"Names":["/web/db","/db"],"Mounts":[]}]', "/volumes" => '{"Volumes":null,"Warnings":null}');   // --link gives db a second name
 $reply = post($scanAll, array());
 check("stale templates: an installed container is known by its own name", strpos($reply, "Stale templates: none") !== false, $reply);
