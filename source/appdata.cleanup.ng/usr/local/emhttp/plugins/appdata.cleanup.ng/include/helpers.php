@@ -219,7 +219,9 @@ function appdataCleanupNgZfsFilesystems() {
 # the dataset whose folder $path is while it isn't mounted: the folder shows empty, as its files are in the pool; "" when there is none
 function appdataCleanupNgZfsNotMounted($path) {
   foreach ( appdataCleanupNgZfsFilesystems() ?? array() as list($name,$mounted,$mp) ) {
-    if ( $mounted === "no" && appdataCleanupNgViewKey($mp) === appdataCleanupNgViewKey($path) && @scandir($path) === array(".","..") ) return $name;
+    if ( $mounted !== "no" ) continue;
+    $here = $mp === $path || ( appdataCleanupNgViewKey($mp) === $path && is_dir($mp) );   # /mnt/user has its folder too; a pool or disk path means that place only
+    if ( $here && @scandir($path) === array(".","..") ) return $name;
   }
   return "";
 }

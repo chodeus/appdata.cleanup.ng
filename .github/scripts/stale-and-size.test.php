@@ -736,21 +736,31 @@ $before = $pooled();
 file_put_contents("$proc/self/mountinfo", "60 36 0:60 / /mnt/cache/appdata/app/tmp rw - tmpfs none rw\n", FILE_APPEND);
 $reply = $destroy("app");
 check("zfs: another filesystem in it is named, and nothing is gone", $reply === "refused 1 of 1:\n$A/app\nAnother filesystem is mounted inside it.\n- /mnt/cache/appdata/app/tmp\nWhat to do: Unmount or delete that first, then try again." && $pooled() === $before, $reply . $pooled());
+$pool(array());
+file_put_contents("$proc/self/mountinfo", "60 36 0:60 /  rw - tmpfs none rw\n", FILE_APPEND);   // no mount point in it
+$reply = $destroy("app");
+check("zfs: a line of the mount table can't be read, and nothing is gone", $reply === "refused 1 of 1:\n$A/app\n$unread" && $pooled() === $before, $reply . $pooled());
 $pool(array("usb" => array("mountpoint" => "/mnt/cache/appdata/usb"), "usb/x" => array("mountpoint" => "/mnt/cache/appdata/usb/x")));
 $reply = $destroy("usb");
 check("zfs: a whole pool isn't destroyed", strpos($reply, "refused 1 of 1:\n$A/usb\nNot destroyed: this is a whole ZFS pool.") === 0 && is_file("$A/usb/x/data"), $reply);
 // The folder of a dataset that isn't mounted only looks empty: it is neither offered nor deleted, whether the appdata share is a link or not.
-// A backup pool's copy of apple that isn't mounted, with its empty folder there, says nothing about apple itself
+// A backup pool's copy that isn't mounted says nothing about files here, nor about an empty folder on another pool. Through /mnt/user it does
+// when its own empty folder is there (left's, not old's): that is part of the same folder
 @mkdir("/mnt/backup/appdata", 0755, true);
-$pool(array($app => array("mounted" => "no"), "$app/db" => array("mounted" => "no"), "cache/appdata/my app" => array("mounted" => "no"), "backup/plain" => array("mountpoint" => "/mnt/cache/appdata/plain", "mounted" => "no"), "backup/appdata/apple" => array("mounted" => "no"), "cache/appdata/new" => array()));
+$pool(array($app => array("mounted" => "no"), "$app/db" => array("mounted" => "no"), "cache/appdata/my app" => array("mounted" => "no"), "backup/plain" => array("mountpoint" => "/mnt/cache/appdata/plain", "mounted" => "no"), "backup/appdata/apple" => array("mounted" => "no"), "backup/appdata/left" => array("mounted" => "no"), "backup/appdata/old" => array("mounted" => "no"), "cache/appdata/new" => array()));
+rmdir("/mnt/backup/appdata/old");
 put("$A/plain/data", "x");     // files that aren't in the dataset
 unlink("$A/new/data");         // a dataset with nothing in it
-foreach ( array("a link", "a user share") as $share ) {
+$notMounted = "isn't mounted, so its files don't show here.\nWhat to do: Mount it with zfs mount";
+foreach ( array("a link" => array("$A/left"), "a user share" => array()) as $share => $left ) {
   if ( $share !== "a link" ) { unlink($A); shell_exec("cp -r /mnt/cache/appdata $A"); }
+  foreach ( array("left", "old") as $folder ) @mkdir("$A/$folder");
   $list = scan(array(), "yes");
-  check("zfs: with appdata $share, the folder of an unmounted dataset isn't offered", $list === array($unsaved[0], "$A/apple", "$A/new", "$A/plain"), json_encode($list));
+  check("zfs: with appdata $share, the folder of an unmounted dataset isn't offered", $list === array_merge(array($unsaved[0], "$A/apple"), $left, array("$A/new", "$A/old", "$A/plain")), json_encode($list));
   $reply = $destroy("my app");
-  check("zfs: with appdata $share, nor is it deleted", is_dir("$A/my app") && $reply === "refused 1 of 1:\n$A/my app\nThe ZFS dataset cache/appdata/my app isn't mounted, so its files don't show here.\nWhat to do: Mount it with zfs mount cache/appdata/my\\ app, then try again.", $reply);
+  check("zfs: with appdata $share, nor is it deleted", is_dir("$A/my app") && $reply === "refused 1 of 1:\n$A/my app\nThe ZFS dataset cache/appdata/my app $notMounted cache/appdata/my\\ app, then try again.", $reply);
+  $reply = $destroy("left");
+  check("zfs: with appdata $share, an empty folder with an unmounted copy on another pool", $reply === ( $left ? "deleted" : "refused 1 of 1:\n$A/left\nThe ZFS dataset backup/appdata/left $notMounted backup/appdata/left, then try again." ), $reply);
 }
 
 if ( $fail ) exit(1);

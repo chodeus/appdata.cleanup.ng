@@ -66,12 +66,13 @@ function appdataCleanupNgZfsDestroy($ds) {
 # what speaks against destroying $ds before anything is touched, as appdataCleanupNgZfsDestroy() gives it; null when nothing does
 function appdataCleanupNgZfsObjection($ds,$tree,$live) {
   $list = appdataCleanupNgZfsCommand("list -t all -r",$ds);
-  if ( $tree === null || $live === null ) return array("problem"=>"Not destroyed: what is in this ZFS dataset could not be checked","next"=>"Try again, or check it with ".$list);
+  $folder = appdataCleanupNgPhysical($tree[$ds][1] ?? "");
+  $inside = appdataCleanupNgMountsInside($folder);
+  if ( $tree === null || $live === null || $inside === null ) return array("problem"=>"Not destroyed: what is in this ZFS dataset could not be checked","next"=>"Try again, or check it with ".$list);
   if ( strpos($ds,"/") === false ) return array("problem"=>"Not destroyed: this is a whole ZFS pool","next"=>"Destroy it yourself if you're sure nothing needs it");
-  $folder = appdataCleanupNgPhysical($tree[$ds][1]);
   $outside = appdataCleanupNgZfsOutside($tree,$live,$folder);
   if ( $outside ) return array("problem"=>"Not destroyed: zfs destroy -r would also destroy these, which are outside this folder","next"=>"Check them with ".$list.", destroy or move them yourself, then try again","details"=>$outside);
-  $others = array_diff(appdataCleanupNgMountsInside($folder) ?? array(),...array_values(array_intersect_key($live,$tree)));
+  $others = array_diff($inside,...array_values(array_intersect_key($live,$tree)));
   if ( $others ) return array("problem"=>"Another filesystem is mounted inside it","next"=>"Unmount or delete that first, then try again","details"=>array_values($others));
   $clones = array_diff(explode(",",implode(",",array_column($tree,3))),array_keys($tree),array("-",""));
   if ( $clones ) return array("problem"=>"Not destroyed: these were cloned from its snapshots and still need it","next"=>"For each one, run zfs promote and its name to keep it, or destroy it yourself, then try again","details"=>array_values($clones));
