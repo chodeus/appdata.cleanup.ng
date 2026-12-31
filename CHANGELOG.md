@@ -2,6 +2,19 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
+## Unreleased
+
+- New: Browse a listed folder and preview its files before you delete it (Joly0)
+- Improved: Apps that can open all of appdata are named once, above the list (Joly0)
+- Improved: The page says what it checks, what it can't, and what a delete takes
+- Improved: Deleting templates says what you lose
+- Fixed: Folders used by VMs, Docker volumes or any installed container are no longer offered
+- Fixed: Links are never followed, and an ignored folder stays with everything in it
+- Fixed: When an app has a ZFS folder open, its snapshots stay and the app is named
+- Fixed: Nothing is offered when Docker or a Compose stack can't be read completely
+- Fixed: Apps that share one parent folder are each listed
+- Fixed: The plugin works with user shares turned off
+
 ## 2026.11.06
 
 - A stopped Compose stack's folders are no longer offered for deletion
