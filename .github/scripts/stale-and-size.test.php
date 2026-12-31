@@ -854,7 +854,9 @@ check("delete: nothing goes while the mounts can't be read", $reply === "refused
 foreach ( array("disk1", "disk11", "user") as $disk ) @mkdir("/tmp/acng-pool/mnt/$disk/appdata/x", 0755, true);
 $copies = function($folder) { return appdataCleanupNgFolderCopies($folder, "/tmp/acng-pool/mnt"); };
 check("only a folder of the user share is looked for on every disk", $copies("/mnt/user/appdata/x") === array("/tmp/acng-pool/mnt/disk1/appdata/x", "/tmp/acng-pool/mnt/disk11/appdata/x") && $copies("/mnt/disk1/appdata/x") === array());
-check("a file system of its own is told from a plain folder", appdataCleanupNgIsMountPoint("/dev/shm") && ! appdataCleanupNgIsMountPoint("/tmp"));
+// What this container has mounted stands in for Btrfs: read-only and on its own, writable, in a read-only one, the same device again, a plain folder, nothing
+$readOnly = array_filter(array("/sys", "/dev/shm", "/sys/fs/cgroup", "/proc/sys", "/tmp", "/nowhere"), "appdataCleanupNgIsReadOnlySubvolume");
+check("only a subvolume that can't be written, in a folder that can, is left to the user", $readOnly === array("/sys"), json_encode($readOnly));
 // Through /mnt/user0 a disk's folder is part of the folder, a pool's isn't
 dockerCfg("/mnt/user0/appdata");
 wipe($A); wipe("/mnt/user0");

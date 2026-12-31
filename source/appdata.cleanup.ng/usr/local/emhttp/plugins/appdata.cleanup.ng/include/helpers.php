@@ -301,12 +301,11 @@ function appdataCleanupNgMountedIn($folder,$mounts) {
   return array("problem"=>"It is on more than one disk, and part of it is a ZFS dataset","next"=>"Delete the ones you don't need yourself","details"=>$details);
 }
 
-function appdataCleanupNgIsMountPoint($path) {
-  $rp = @realpath($path);
-  if ( $rp === false || ! is_dir($rp) || $rp === "/" ) return false;
-  $d = @stat($rp); $p = @stat(dirname($rp));
-  if ( ! is_array($d) || ! is_array($p) ) return true;   # can't verify the mount boundary -> treat as a mount and refuse (fail closed)
-  return ( $d['dev'] !== $p['dev'] );
+# a Btrfs subvolume that can only be read, like most snapshots: rm can't remove it. It has a device number of its own, and no line in the mount table
+function appdataCleanupNgIsReadOnlySubvolume($path) {
+  $parent = dirname($path);
+  $stat = @stat($path); $parentStat = @stat($parent);
+  return $stat && $parentStat && $stat['dev'] !== $parentStat['dev'] && ! is_writable($path) && is_writable($parent);
 }
 
 # where each ZFS dataset is mounted right now (dataset => mount points), from the mount table; null when it can't be read
@@ -440,7 +439,7 @@ function appdataCleanupNgStaleList($installedNames,$offered = array()) {
   return "<div class='acng-templates'><div class='acng-sub'>Your saved settings (templates) for apps that aren't installed. Keep one if you may install that app again.</div>"
      . $rows
      . "<div class='acng-toolbar' style='margin-top:10px'>"
-     . ( $installedNames ? "<input type='button' onclick='toggleSelectAllTemplates(this);' value='Select All' id='selectAllTpl'>" : "" )   # with no app installed at all, each one takes a look first
+     . ( $installedNames ? "<input type='button' onclick='toggleSelectAllTemplates();' value='Select All' id='selectAllTpl'>" : "" )   # with no app installed at all, each one takes a look first
      . "<input type='button' class='acng-tpl-delete' onclick='deleteSelectedTemplates();' value='Delete Selected Templates'>"
      . "</div></div>";
 }

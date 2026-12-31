@@ -141,7 +141,7 @@ case "deleteAppdata":
       $refused[] = appdataCleanupNgExplain($path,$why['problem'],$why['next'],$why['details']);
       continue;
     }
-    if ( appdataCleanupNgIsMountPoint($real) ) {   # and the mount table doesn't have it
+    if ( appdataCleanupNgIsReadOnlySubvolume($real) ) {
       $refused[] = appdataCleanupNgExplain($path,"It is a Btrfs subvolume, not a plain folder","Delete it yourself, if nothing needs it");
       continue;
     }

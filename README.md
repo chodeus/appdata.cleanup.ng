@@ -44,7 +44,8 @@ A folder isn't offered while one of these uses it, something in it, or a folder 
 - an installed container, running or stopped
 - a Compose Manager stack, also one that is down
 - a VM (its folders are only known while the VM service is on)
-- a Docker volume
+- a Docker volume, also one that no container uses any more (`docker volume rm <name>`
+  removes it and leaves the folder)
 - Docker's and the VM service's own storage
 
 If one of these can't be read, nothing is offered. It can't check other plugins, scripts,
