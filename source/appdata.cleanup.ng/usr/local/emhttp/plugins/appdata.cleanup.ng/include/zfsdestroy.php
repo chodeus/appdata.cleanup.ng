@@ -46,8 +46,10 @@ function appdataCleanupNgZfsDestroy($ds) {
     $said = appdataCleanupNgZfsRun($command,$ds);
     if ( $said === "" ) {
       appdataCleanupNgLog("zfs ".$command." ".$ds);
-      @rmdir($tree[$ds][1]);   # zfs leaves it when that mountpoint is the dataset's own setting, not inherited
-      if ( ! @file_exists($tree[$ds][1]) ) return null;
+      $folder = $tree[$ds][1]; $out = array();
+      @exec("rmdir ".appdataCleanupNgShellPath($folder)." 2>&1",$out);   # zfs leaves it when that mountpoint is the dataset's own setting, not inherited
+      if ( ! @file_exists($folder) ) return null;
+      if ( @scandir($folder) === array(".","..") ) return appdataCleanupNgNotAllGone($out);
       return array("problem"=>"The dataset is deleted, but files that were hidden under it are still in the folder","next"=>"Look inside, then delete the folder too if nothing needs them","partly"=>true);
     }
     $left = appdataCleanupNgZfsTree($ds) ?? $tree;

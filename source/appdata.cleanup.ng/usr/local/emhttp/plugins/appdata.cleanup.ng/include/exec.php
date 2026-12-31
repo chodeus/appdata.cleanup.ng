@@ -148,9 +148,9 @@ case "deleteAppdata":
     $rmOut = array(); $rmRc = 1;
     exec("rm -rf ".appdataCleanupNgShellPath($real)." 2>&1",$rmOut,$rmRc);
     if ( $rmRc !== 0 || @file_exists($real) ) {
-      # rm names the blocker (busy, permission); one clean line, since it can echo hostile file names
       $partly++;
-      $refused[] = appdataCleanupNgExplain($path,"Not fully deleted","A file may be in use or read-only. Check the System Log, then try again",array_slice($rmOut,0,3));
+      $why = appdataCleanupNgNotAllGone($rmOut);
+      $refused[] = appdataCleanupNgExplain($path,$why['problem'],$why['next'],$why['details']);
     }
   }
   if ( $partly ) @unlink(appdataCleanupNgSizeCacheFile());   # the sizes in it are from before

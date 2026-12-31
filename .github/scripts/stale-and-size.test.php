@@ -777,6 +777,12 @@ check("zfs: one with nothing in it goes without -r", $reply === "deleted" && str
 $pool(array($app => array("under" => true)));
 $reply = $destroy("app");
 check("zfs: files that were under it stay, and the reply says so", $reply === "refused 0 of 1:\n$A/app\nThe dataset is deleted, but files that were hidden under it are still in the folder.\nWhat to do: Look inside, then delete the folder too if nothing needs them." && $pooled() === "cache/appdata/apple\tyes\n" && is_file("$A/app/under"), $reply . $pooled());
+$pool(array($app => array("own" => true)));
+put("/tmp/acng-bin/rmdir", "#!/bin/sh\necho \"rmdir: failed to remove '\$1': Read-only file system\"\nexit 1\n");
+chmod("/tmp/acng-bin/rmdir", 0755);
+$reply = $destroy("app");
+unlink("/tmp/acng-bin/rmdir");
+check("zfs: its empty folder can't be removed, and the reply doesn't speak of files", $reply === "refused 0 of 1:\n$A/app\nNot fully deleted.\n- rmdir: failed to remove '/mnt/cache/appdata/app': Read-only file system\nWhat to do: A file may be in use or read-only. Check the System Log, then try again." && $pooled() === "cache/appdata/apple\tyes\n" && is_dir("$A/app"), $reply . $pooled());
 $pool(array($app => array("suspends" => true)));
 $reply = $destroy("app");
 $gone = "cannot open '%s': pool I/O is currently suspended\n";

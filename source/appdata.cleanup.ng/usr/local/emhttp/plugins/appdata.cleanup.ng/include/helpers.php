@@ -1125,6 +1125,11 @@ function appdataCleanupNgExplain($path,$problem,$next,$details=array()) {
   return implode("\n",array_map("appdataCleanupNgOneLine",$lines));
 }
 
+# why a folder is still there after its delete: rm or rmdir $said what is in the way (busy, read-only)
+function appdataCleanupNgNotAllGone($said) {
+  return array("problem"=>"Not fully deleted","next"=>"A file may be in use or read-only. Check the System Log, then try again","details"=>array_slice($said,0,3),"partly"=>true);
+}
+
 # Unraid links each installed plugin's manifest here; uninstalling Compose Manager leaves its stacks on the flash
 function appdataCleanupNgComposeManagerInstalled() {
   return is_file("/var/log/plugins/compose.manager.plg");
