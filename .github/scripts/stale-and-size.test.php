@@ -854,7 +854,16 @@ check("delete: nothing goes while the mounts can't be read", $reply === "refused
 foreach ( array("disk1", "disk11", "user") as $disk ) @mkdir("/tmp/acng-pool/mnt/$disk/appdata/x", 0755, true);
 $copies = function($folder) { return appdataCleanupNgFolderCopies($folder, "/tmp/acng-pool/mnt"); };
 check("only a folder of the user share is looked for on every disk", $copies("/mnt/user/appdata/x") === array("/tmp/acng-pool/mnt/disk1/appdata/x", "/tmp/acng-pool/mnt/disk11/appdata/x") && $copies("/mnt/disk1/appdata/x") === array());
-check("a file system of its own is told from a plain folder", appdataCleanupNgIsMountPoint("/dev/shm") && ! appdataCleanupNgIsMountPoint("/tmp"));
+// What this container can't write stands in for a read-only snapshot, looked for by the inode number of the second path
+symlink("/proc", "/mnt/disk9");
+$readOnly = array();
+foreach ( array("/sys /sys", "/proc /proc/sys", "/mnt/user/sys /proc/sys", "/dev/shm /dev/shm", "/sys /tmp", "/sys/fs /sys/fs", "/nowhere /sys") as $case ) {
+  list($folder, $like) = explode(" ", $case);
+  $readOnly[$case] = appdataCleanupNgReadOnlySubvolume($folder, fileinode($like));
+}
+unlink("/mnt/disk9");
+check("a read-only subvolume is found at a folder, in it, and on the disk of a user share", array_slice(array_values($readOnly), 0, 3) === array("/sys", "/proc/sys", "/mnt/disk9/sys"), json_encode($readOnly));
+check("one that can be written, another folder, one on a read-only disk and a folder that is gone don't count", array_slice(array_values($readOnly), 3) === array("", "", "", ""), json_encode($readOnly));
 // Through /mnt/user0 a disk's folder is part of the folder, a pool's isn't
 dockerCfg("/mnt/user0/appdata");
 wipe($A); wipe("/mnt/user0");

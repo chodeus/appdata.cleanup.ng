@@ -79,10 +79,8 @@ function tr($string,$ret=false) {
 .acng-danger { padding:.7rem 1rem; border:1px solid rgba(204,0,0,.4); border-radius:6px; background:rgba(204,0,0,.08); margin:14px 0; }
 .acng-danger-label { font-weight:600; color:rgba(255,80,80,.9); margin-bottom:8px; }
 .acng-zfs-opt { display:block; margin-bottom:8px; font-size:.9em; opacity:.85; }
-#deleteButton:not(:disabled) { background:#a02020; color:#fff; border-color:#7a1818; }
-#deleteButton:not(:disabled):hover { background:#b92828; }
-input[type='button'].acng-tpl-delete { background:#a02020; color:#fff; border-color:#7a1818; }
-input[type='button'].acng-tpl-delete:hover { background:#b92828; }
+#deleteButton:not(:disabled), input[type='button'].acng-tpl-delete:not(:disabled) { background:#a02020; color:#fff; border-color:#7a1818; }
+#deleteButton:not(:disabled):hover, input[type='button'].acng-tpl-delete:not(:disabled):hover { background:#b92828; }
 /* narrow screens (Unraid's own breakpoint): the path and the links go on lines of their own */
 @media (max-width:767px) {
 .acng-list, .acng-ignored, .acng-templates { text-align:left; }
@@ -110,7 +108,7 @@ $(function() {
 			$("#version").html(result.installedVersion);
 		});
 	}
-	$(document).on("change",".appdata",function(){ updateDeleteButton(); updateSelectAllLabel(); });
+	$(document).on("change",".appdata, .staletpl",updateButtons);
 	if ( "<?=$dockerRunning?>" == "false" ) {
 		swal({
 			title: "<?tr("Docker Not Running")?>",
@@ -121,23 +119,22 @@ $(function() {
 	loadAppdata();
 });
 
-function updateDeleteButton() {
-	$("#deleteButton").prop("disabled", $(".appdata:checked").length === 0);
-}
-
 // Select All leaves out the rows that need a look first
 function acngSelectable() { return $(".appdata").not(".acng-look"); }
-function acngAllSelected() { return acngSelectable().length > 0 && acngSelectable().not(":checked").length === 0; }
+function acngAllTicked(boxes) { return boxes.length > 0 && boxes.not(":checked").length === 0; }
+function acngSelectLabel(boxes) { return acngAllTicked(boxes) ? "<?tr("Deselect All")?>" : "<?tr("Select All")?>"; }
 
-function updateSelectAllLabel() {
-	$("#selectAll").val(acngAllSelected() ? "<?tr("Deselect All")?>" : "<?tr("Select All")?>");
+function updateButtons() {
+	$("#deleteButton").prop("disabled", $(".appdata:checked").length === 0);
+	$(".acng-tpl-delete").prop("disabled", $(".staletpl:checked").length === 0);
+	$("#selectAll").val(acngSelectLabel(acngSelectable()));
+	$("#selectAllTpl").val(acngSelectLabel($(".staletpl")));
 }
 
 function toggleSelectAll() {
-	if ( acngAllSelected() ) $(".appdata").prop("checked", false);
+	if ( acngAllTicked(acngSelectable()) ) $(".appdata").prop("checked", false);
 	else acngSelectable().prop("checked", true);
-	updateDeleteButton();
-	updateSelectAllLabel();
+	updateButtons();
 }
 
 // Unraid's file tree widget on the plugin's own listing, view only: a click on a file shows its start
@@ -218,7 +215,6 @@ function acngTicked(boxes) {
 
 function deleteSelectedTemplates() {
 	var boxes = $(".staletpl:checked"), files = boxes.map(function() { return $(this).val(); }).get();
-	if ( ! files.length ) return;
 	var folder = boxes.filter("[data-folder]").length ? " " + acngCount(files.length, "<?tr("Want its appdata folder gone too? Delete that first.")?>", "<?tr("Want their appdata folders gone too? Delete those first.")?>") : "";
 	acngListDialog({
 		title: acngCount(files.length, "<?tr("Delete this template?")?>", "<?tr("Delete these %d templates?")?>"),
@@ -248,11 +244,10 @@ function acngDelete(fields, gone) {
 	}).always(loadAppdata);
 }
 
-function toggleSelectAllTemplates(btn) {
-	var boxes = $('.staletpl');
-	var all = boxes.length > 0 && boxes.filter(':checked').length === boxes.length;
-	boxes.prop('checked', !all);
-	$(btn).val(all ? "<?tr("Select All")?>" : "<?tr("Deselect All")?>");
+function toggleSelectAllTemplates() {
+	var boxes = $(".staletpl");
+	boxes.prop("checked", ! acngAllTicked(boxes));
+	updateButtons();
 }
 
 function showCredits() {
@@ -280,14 +275,13 @@ function myAlert(description,textdescription,textimage,imagesize, outsideClick, 
 function loadAppdata() {
 	var noAnswer = "<div class='acng-empty'><?tr("The scan did not answer. Reload the page to try again.")?></div>";
 	$("#settings").html("<img src='/plugins/appdata.cleanup.ng/images/spinner2.gif' width='48px'> <?tr("Finding leftover folders")?>");
+	updateButtons();
 	$.post(caURL,{action:'getOrphanAppdata',fsscan:($('#fsScan').is(':checked')?'yes':'no'),stale:($('#staleScan').is(':checked')?'yes':'no'),csrf_token:csrf_token},function(data) {
 		$("#settings").html(acngReply(data) || noAnswer);
 		$("#selectAll").prop("disabled", acngSelectable().length === 0);
 		$(".acng-zfs-opt").toggle($(".appdata[data-zfs]").length > 0);
-		updateDeleteButton();
-		updateSelectAllLabel();
+		updateButtons();
 	}).fail(function() { $("#settings").html(noAnswer); });
-	$("#deleteButton").prop("disabled",true);
 }
 
 function deleteAppdata() {

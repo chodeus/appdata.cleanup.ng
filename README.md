@@ -44,7 +44,9 @@ A folder isn't offered while one of these uses it, something in it, or a folder 
 - an installed container, running or stopped
 - a Compose Manager stack, also one that is down
 - a VM (its folders are only known while the VM service is on)
-- a Docker volume
+- a Docker volume, also one that no container uses any more. For a volume made with a
+  `device` option, `docker volume rm <name>` removes the volume and leaves the folder.
+  With any other volume, its data can be deleted too
 - Docker's and the VM service's own storage
 
 If one of these can't be read, nothing is offered. It can't check other plugins, scripts,
