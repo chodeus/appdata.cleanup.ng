@@ -71,6 +71,11 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $why = appdataCleanupNgDockerRefusal(true);
   $volumes = appdataCleanupNgDockerGet("/volumes");
   if ( $volumes === null || ! array_key_exists("Volumes",$volumes) ) return null;
+  if ( ! empty($volumes['Warnings']) ) {   # a volume plugin that fails: its volumes may not be in the list
+    $why = appdataCleanupNgExplain("","Docker can't list every volume, so the plugin can't tell which folders are in use",
+      "Start the volume plugin it names again, or remove it and restart Docker, then try again",$volumes['Warnings']);
+    return null;
+  }
   $why = appdataCleanupNgSettingsRefusal("Unraid's Docker settings","where Docker keeps its storage");
   $docker = appdataCleanupNgReadSettings("/boot/config/docker.cfg");
   if ( empty($docker['DOCKER_IMAGE_FILE']) ) return null;   # Docker runs, so they name it

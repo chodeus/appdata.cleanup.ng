@@ -292,6 +292,9 @@ foreach ( $bad + array("no list in it" => '{"Warnings":null}') as $why => $line 
   $docker = array("/volumes" => $line);
   $refuses("volumes: $why", str_replace("'", "&#039;", $answer), $answer);
 }
+$docker = array("/volumes" => '{"Volumes":[],"Warnings":["list local-persist: connection refused"]}');   // Docker was started while that plugin was down
+$answer = "Docker can't list every volume, so the plugin can't tell which folders are in use.\n- list local-persist: connection refused\nWhat to do: Start the volume plugin it names again, or remove it and restart Docker, then try again.";
+$refuses("volumes: a volume plugin fails", nl2br(str_replace("'", "&#039;", $answer)), $answer);
 $docker = array();
 foreach ( array("docker.cfg" => "Unraid's Docker settings can't be read, so the plugin can't tell where Docker keeps its storage.", "domain.cfg" => "Unraid's VM settings can't be read, so the plugin can't tell which folders the VMs use.") as $cfg => $answer ) {
   $kept = file_get_contents("/boot/config/$cfg");
