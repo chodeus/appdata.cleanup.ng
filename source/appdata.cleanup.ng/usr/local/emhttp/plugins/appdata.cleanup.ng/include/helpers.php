@@ -216,11 +216,14 @@ function appdataCleanupNgZfsFilesystems() {
   return $datasets;
 }
 
-# the dataset whose folder $path is while it isn't mounted: the folder shows empty, as its files are in the pool; "" when there is none
+# the dataset whose folder $path is while it isn't mounted: the folder shows empty, as its files are in the pool. "" when there is none,
+# or when zfs can't list them: at most the empty folder goes then, and the next mount makes it again
 function appdataCleanupNgZfsNotMounted($path) {
   foreach ( appdataCleanupNgZfsFilesystems() ?? array() as list($name,$mounted,$mp) ) {
     if ( $mounted !== "no" ) continue;
-    $here = $mp === $path || ( appdataCleanupNgViewKey($mp) === $path && is_dir($mp) );   # /mnt/user has its folder too; a pool or disk path means that place only
+    # /mnt/user also has the folder of each pool and disk, /mnt/user0 only a disk's; a pool or disk path means that place only
+    $view = preg_match('#^/mnt/disk\d+/#',$mp) ? appdataCleanupNgUser0AsUser($path) : $path;
+    $here = $mp === $path || ( appdataCleanupNgViewKey($mp) === $view && is_dir($mp) );
     if ( $here && @scandir($path) === array(".","..") ) return $name;
   }
   return "";

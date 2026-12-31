@@ -744,8 +744,7 @@ $pool(array("usb" => array("mountpoint" => "/mnt/cache/appdata/usb"), "usb/x" =>
 $reply = $destroy("usb");
 check("zfs: a whole pool isn't destroyed", strpos($reply, "refused 1 of 1:\n$A/usb\nNot destroyed: this is a whole ZFS pool.") === 0 && is_file("$A/usb/x/data"), $reply);
 // The folder of a dataset that isn't mounted only looks empty: it is neither offered nor deleted, whether the appdata share is a link or not.
-// A backup pool's copy that isn't mounted says nothing about files here, nor about an empty folder on another pool. Through /mnt/user it does
-// when its own empty folder is there (left's, not old's): that is part of the same folder
+// A backup pool's unmounted copy says nothing about files here, nor about another pool's empty folder, except through /mnt/user when its own folder is there (left's, not old's)
 @mkdir("/mnt/backup/appdata", 0755, true);
 $pool(array($app => array("mounted" => "no"), "$app/db" => array("mounted" => "no"), "cache/appdata/my app" => array("mounted" => "no"), "backup/plain" => array("mountpoint" => "/mnt/cache/appdata/plain", "mounted" => "no"), "backup/appdata/apple" => array("mounted" => "no"), "backup/appdata/left" => array("mounted" => "no"), "backup/appdata/old" => array("mounted" => "no"), "cache/appdata/new" => array()));
 rmdir("/mnt/backup/appdata/old");
@@ -761,6 +760,18 @@ foreach ( array("a link" => array("$A/left"), "a user share" => array()) as $sha
   check("zfs: with appdata $share, nor is it deleted", is_dir("$A/my app") && $reply === "refused 1 of 1:\n$A/my app\nThe ZFS dataset cache/appdata/my app $notMounted cache/appdata/my\\ app, then try again.", $reply);
   $reply = $destroy("left");
   check("zfs: with appdata $share, an empty folder with an unmounted copy on another pool", $reply === ( $left ? "deleted" : "refused 1 of 1:\n$A/left\nThe ZFS dataset backup/appdata/left $notMounted backup/appdata/left, then try again." ), $reply);
+}
+// Through /mnt/user0 a disk's folder is part of the folder, a pool's isn't
+dockerCfg("/mnt/user0/appdata");
+wipe($A); wipe("/mnt/user0");
+@mkdir("/mnt/disk1/appdata", 0755, true);
+$pool(array("disk1/appdata/left" => array("mounted" => "no"), "backup/appdata/old" => array("mounted" => "no")));
+foreach ( array("left", "old") as $folder ) @mkdir("/mnt/user0/appdata/$folder", 0755, true);
+$list = scan(array(), "yes");
+check("zfs: with appdata at /mnt/user0, the folder of an unmounted dataset on a disk isn't offered, one with a copy on a pool is", $list === array($unsaved[0], "/mnt/user0/appdata/old", "/mnt/cache/appdata/app", "/mnt/cache/appdata/apple"), json_encode($list));
+foreach ( array("left" => "refused 1 of 1:\n/mnt/user0/appdata/left\nThe ZFS dataset disk1/appdata/left $notMounted disk1/appdata/left, then try again.", "old" => "deleted") as $folder => $says ) {
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("/mnt/user0/appdata/$folder")), array());
+  check("zfs: with appdata at /mnt/user0, a delete of $folder", $reply === $says, $reply);
 }
 
 if ( $fail ) exit(1);
