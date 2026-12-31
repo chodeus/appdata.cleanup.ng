@@ -98,7 +98,9 @@ reviews:
         - A test that writes under /mnt, /boot/config or /var must call
           acngTestRefuseUnlessThrowaway() with every root it wipes before it
           creates anything, so it only runs in a throwaway container with no
-          mount at, above or inside those roots. Flag a new write outside the
+          mount at, above or inside those roots. The one exception is /dev/log:
+          Docker always mounts its own 64 MB tmpfs on /dev, and the guard accepts
+          only that mount there. Flag a new write outside the
           listed roots, and any weakening of that guard.
         - Tests load the shipped helpers.php and call its real functions. Flag a
           test that copies the logic it claims to check, or stubs the part that
