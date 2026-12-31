@@ -30,7 +30,7 @@ reviews:
         - MOUNT-BOUNDARY REFUSAL IS rm-BRANCH ONLY: a recognized ZFS dataset IS a mountpoint and must be `zfs destroy`d — never rm -rf'd and never mount-refused. The dataset case is resolved first and short-circuits (continue) BEFORE the mount-point check, so the isMountPoint refusal only fires on the rm -rf branch, to reject a mountpoint that is NOT a known dataset. Flag a change that ADDS an isMountPoint/non-dataset gate to the zfs branch (rejects every valid destroy) or REMOVES the mount-point refusal from the rm branch (rm -rf across a mount).
         - DIFF THE SIBLING BRANCHES: the two branches must share the guards that genuinely apply to both — within-appdata confinement, realpath re-confinement, and (zfs branch) the zfs-enabled gating flag. A shared guard present on one branch and missing on its sibling is the bug — but the mount-boundary refusal is rm-only by design (above), not a shared guard.
         - zfs destroy must escalate to -r (recursive; destroys snapshots/children irreversibly) ONLY when the dry-run shows genuine dependents (child/snapshot/clone/dependent); any other dry-run failure (busy/permission/pool) must NOT trigger -r.
-        - Never pass a raw/unsanitized request path to exec/rm/zfs — always escapeshellarg the validated realpath. No shelling out with attacker-controlled path strings.
+        - Never pass a raw/unsanitized request path to exec/rm/zfs — always the validated realpath, quoted by appdataCleanupNgShellPath(): escapeshellarg() drops the bytes of a name that aren't UTF-8, so rm would take another folder. A dataset name goes through escapeshellarg.
     - path: "source/**/include/helpers.php"
       instructions: |
         Confinement + filesystem primitives (appdata roots, path-within-appdata, canonicalization, mount-point test, zfs destroy, template unlink, diagnostics).
@@ -44,7 +44,7 @@ reviews:
       instructions: |
         emhttp plugin PHP (no Composer/autoloader; raw includes; Unraid runtime globals like DockerClient, getPost, my_parse_ini_file, addBannerWarning are provided at runtime — do NOT flag them as undefined).
         - Validate and sanitize every $_POST/$_GET/getPost input before use; reject bad input before normalization, not after.
-        - No shelling out (exec/shell_exec/system/passthru) with an unsanitized path or user string — escapeshellarg validated values only.
+        - No shelling out (exec/shell_exec/system/passthru) with an unsanitized path or user string — validated values only, a path quoted by appdataCleanupNgShellPath(), anything else by escapeshellarg.
         - CSRF is enforced by Unraid itself: auto_prepend_file runs local_prepend.php,
           which checks csrf_token on every POST and unsets it before plugin code runs.
           The token must arrive as a POST field: the X-CSRF-Token header is only accepted

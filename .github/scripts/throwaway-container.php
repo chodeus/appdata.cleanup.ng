@@ -14,3 +14,13 @@ function acngTestRefuseUnlessThrowaway($roots) {
     }
   }
 }
+
+// First on PATH, in /tmp/acng-bin: a zfs without datasets, and no compose CLI. Installed ones are never asked.
+function acngTestFakeCommands() {
+  @mkdir("/tmp/acng-bin", 0755);
+  foreach ( array("zfs" => 0, "docker" => 1, "docker-compose" => 1) as $command => $exit ) {
+    file_put_contents("/tmp/acng-bin/$command", "#!/bin/sh\nexit $exit\n");
+    chmod("/tmp/acng-bin/$command", 0755);
+  }
+  putenv("PATH=/tmp/acng-bin:" . getenv("PATH"));
+}

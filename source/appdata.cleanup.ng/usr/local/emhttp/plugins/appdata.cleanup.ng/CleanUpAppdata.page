@@ -255,16 +255,15 @@ function loadAppdata() {
 }
 
 function deleteAppdata() {
-	var paths = [];
+	var paths = [], names = [];
 	var zfsCount = 0;
-	$('.appdata').each(function() {
-		if ( $(this).prop("checked") ) {
-			paths.push($(this).val());
-			if ( $(this).data("zfs") ) zfsCount++;
-		}
+	$('.appdata:checked').each(function() {
+		paths.push($(this).val());
+		names.push($(this).closest(".acng-row").find(".acng-path").text());
+		if ( $(this).data("zfs") ) zfsCount++;
 	});
 
-	var displayPaths = paths.map(acngEscapeHtml).join(", ");
+	var displayPaths = names.map(acngEscapeHtml).join(", ");
 	var zfsWarn = "";
 	if ( zfsCount > 0 ) {
 		if ( $('#zfsEnable').is(':checked') ) {
@@ -314,7 +313,7 @@ function captureDiagnostics() {
 	<li><?tr("Stays inside your appdata share and never crosses a mount boundary.")?></li>
 	<li><?tr("Won't list folders whose template was also deleted - use the filesystem scan below for those.")?></li>
 </ul>
-<div class='acng-detected'><?tr("Appdata location")?>: <code><?=htmlspecialchars($acngAppdataLoc)?></code> <span class='acng-detected-note'><?tr("(the pool, cache and /mnt/user views of the same folder are matched automatically, so custom pools work without configuration)")?></span></div>
+<div class='acng-detected'><?tr("Appdata location")?>: <code><?=appdataCleanupNgHtml($acngAppdataLoc)?></code> <span class='acng-detected-note'><?tr("(the pool, cache and /mnt/user views of the same folder are matched automatically, so custom pools work without configuration)")?></span></div>
 <div class='acng-notice'><span class='acng-warn'>&#9888;</span> <?tr("Always confirm each folder before deleting. A misconfigured app can offer up a folder you actually want to keep, and deletion is permanent and cannot be undone.")?></div>
 
 <div class='acng-toolbar'>
