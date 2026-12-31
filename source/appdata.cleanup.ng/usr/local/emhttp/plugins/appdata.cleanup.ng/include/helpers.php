@@ -1132,9 +1132,14 @@ function appdataCleanupNgNotAllGone($said) {
   return array("problem"=>"Not fully deleted","next"=>"A file may be in use or read-only. Check the System Log, then try again","details"=>array_slice($said,0,3),"partly"=>true);
 }
 
-# Unraid links each installed plugin's manifest here; uninstalling Compose Manager leaves its stacks on the flash
+# Unraid links each installed plugin's manifest here
+function appdataCleanupNgPluginInstalled($plugin) {
+  return is_file("/var/log/plugins/".$plugin.".plg");
+}
+
+# uninstalling Compose Manager leaves its stacks on the flash
 function appdataCleanupNgComposeManagerInstalled() {
-  return is_file("/var/log/plugins/compose.manager.plg");
+  return appdataCleanupNgPluginInstalled("compose.manager");
 }
 
 if ( ! defined("ACNG_COMPOSE_PROJECTS") ) define("ACNG_COMPOSE_PROJECTS","/boot/config/plugins/compose.manager/projects");

@@ -10,6 +10,7 @@ require_once("/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerCli
 require_once("/usr/local/emhttp/plugins/community.applications/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/inuse.php");
+require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/scripts.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/leftovers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/zfsdestroy.php");
 
