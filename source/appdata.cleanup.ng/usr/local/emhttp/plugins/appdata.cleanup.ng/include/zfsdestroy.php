@@ -9,14 +9,14 @@ function appdataCleanupNgZfsRun($command,$name) {
   return $rc === 0 ? "" : "zfs ".$command.": ".implode(" ",$said);
 }
 
-# the dataset $ds and all in it, name => array(name, mountpoint property, type, holds on it); null when zfs can't list it
+# the dataset $ds and all in it, name => array(name, mountpoint property, type, its clones, holds on it); null when zfs can't list it
 function appdataCleanupNgZfsTree($ds) {
   $rows = array(); $rc = 1;
-  @exec("zfs list -H -r -t all -o name,mountpoint,type,userrefs ".escapeshellarg($ds)." 2>/dev/null",$rows,$rc);
+  @exec("zfs list -H -r -t all -o name,mountpoint,type,clones,userrefs ".escapeshellarg($ds)." 2>/dev/null",$rows,$rc);
   $tree = array();
   foreach ( $rows as $row ) {
     $fields = explode("\t",$row);
-    if ( count($fields) !== 4 ) return null;   # a row we can't read may be the one that matters
+    if ( count($fields) !== 5 ) return null;   # a row we can't read may be the one that matters
     $tree[$fields[0]] = $fields;
   }
   return $rc === 0 ? $tree : null;
@@ -72,7 +72,9 @@ function appdataCleanupNgZfsObjection($ds,$tree,$live) {
   if ( $outside ) return array("problem"=>"Not destroyed: zfs destroy -r would also destroy these, which are outside this folder","next"=>"Check them with ".$list.", destroy or move them yourself, then try again","details"=>$outside);
   $others = array_diff(appdataCleanupNgMountsInside($folder) ?? array(),...array_values(array_intersect_key($live,$tree)));
   if ( $others ) return array("problem"=>"Another filesystem is mounted inside it","next"=>"Unmount or delete that first, then try again","details"=>array_values($others));
-  $held = array_keys(array_filter($tree,function($fields) { return (int)$fields[3] > 0; }));
+  $clones = array_diff(explode(",",implode(",",array_column($tree,3))),array_keys($tree),array("-",""));
+  if ( $clones ) return array("problem"=>"Not destroyed: these were cloned from its snapshots and still need it","next"=>"For each one, run zfs promote and its name to keep it, or destroy it yourself, then try again","details"=>array_values($clones));
+  $held = array_keys(array_filter($tree,function($fields) { return (int)$fields[4] > 0; }));
   if ( $held ) return array("problem"=>"Not destroyed: these snapshots are on hold","next"=>"See who holds them with zfs holds, release them if nothing needs them, then try again","details"=>$held);
   return null;
 }

@@ -649,7 +649,7 @@ $pool = function($differs) use ($app, $proc) {   // app with db in it, a snapsho
   put("$proc/self/mountinfo", "36 25 0:30 / /mnt/cache rw shared:1 - zfs cache rw\n");
   $sets = array_replace(array($app => array(), "$app@monday" => array(), "$app/db" => array(), "$app/db@monday" => array(), "cache/appdata/apple" => array()), $differs);
   foreach ( $sets as $name => $set ) {
-    $sets[$name] += strpos($name, "@") ? array("type" => "snapshot", "mountpoint" => "-", "mounted" => "-", "userrefs" => 0) : array("type" => "filesystem", "mountpoint" => "/mnt/$name", "mounted" => "yes", "userrefs" => "-");
+    $sets[$name] += strpos($name, "@") ? array("type" => "snapshot", "mountpoint" => "-", "mounted" => "-", "clones" => "-", "userrefs" => 0) : array("type" => "filesystem", "mountpoint" => "/mnt/$name", "mounted" => "yes", "clones" => "-", "userrefs" => "-");
     if ( $sets[$name]["type"] === "filesystem" ) put("/tmp/acng-pool/" . md5($name) . "/data", "x");
   }
   put("/tmp/acng-pool/zfs.json", json_encode($sets));
@@ -689,7 +689,9 @@ $cases = array(   // what is there => how the pool differs, what runs, and what 
   "a dataset can't be mounted again" => array(array("$app/db" => array("canmount" => "off")), array(array(8, "java", "", "a")), "filezilla has this folder open.\n- Its files don't show until it is mounted again. zfs mount: cannot mount '$app/db': 'canmount' property is set to 'off'\nWhat to do: Stop it, then try again."),
   "a snapshot is on hold" => array(array("$app/db@monday" => array("userrefs" => 1)), array(), "Not destroyed: these snapshots are on hold.\n- $app/db@monday\nWhat to do: See who holds them with zfs holds, release them if nothing needs them, then try again."),
   "a snapshot is being sent" => array(array("$app/db@monday" => array("sent" => true), "$app/logs" => array()), array(), "Only partly destroyed.\n- zfs destroy -r: cannot destroy snapshot $app/db@monday: dataset is busy\n- Gone: $app@monday and $app/logs\nWhat to do: Solve what zfs says, then try again."),
-  "it has a clone" => array(array($app => array("cloned" => true)), array(), "Not destroyed.\n- zfs destroy -r: cannot destroy '$app': filesystem has dependent clones use '-R' to destroy the following datasets: cache/copy\nWhat to do: Solve what zfs says, then try again."),
+  "a dataset in it was cloned from its snapshot" => array(array("$app@monday" => array("clones" => "$app/db")), array(), null),
+  "datasets elsewhere were" => array(array("$app@monday" => array("clones" => "cache/copy,$app/db"), "$app/db@monday" => array("clones" => "cache/other")), array(),
+    "Not destroyed: these were cloned from its snapshots and still need it.\n- cache/copy\n- cache/other\nWhat to do: For each one, run zfs promote and its name to keep it, or destroy it yourself, then try again."),
   "a volume is in it" => array(array("$app/vm" => array("type" => "volume", "mountpoint" => "-", "mounted" => "-")), array(), $outside("$app/vm (a volume)")),
   "a dataset in it isn't mounted" => array(array("$app/db" => array("mounted" => "no")), array(), $outside("$app/db (not mounted)")),
   "a dataset in it is mounted elsewhere" => array(array("$app/db" => array("mountpoint" => "/mnt/cache/other")), array(), $outside("$app/db (mounted at /mnt/cache/other)")),
@@ -725,8 +727,10 @@ check("zfs: another filesystem in it is named, and nothing is gone", $reply === 
 $pool(array("usb" => array("mountpoint" => "/mnt/cache/appdata/usb"), "usb/x" => array("mountpoint" => "/mnt/cache/appdata/usb/x")));
 $reply = $destroy("usb");
 check("zfs: a whole pool isn't destroyed", strpos($reply, "refused 1 of 1:\n$A/usb\nNot destroyed: this is a whole ZFS pool.") === 0 && is_file("$A/usb/x/data"), $reply);
-// The folder of a dataset that isn't mounted only looks empty: it is neither offered nor deleted, whether the appdata share is a link or not
-$pool(array($app => array("mounted" => "no"), "$app/db" => array("mounted" => "no"), "backup/plain" => array("mountpoint" => "/mnt/cache/appdata/plain", "mounted" => "no"), "cache/appdata/new" => array()));
+// The folder of a dataset that isn't mounted only looks empty: it is neither offered nor deleted, whether the appdata share is a link or not.
+// A backup pool's copy of apple that isn't mounted, with its empty folder there, says nothing about apple itself
+@mkdir("/mnt/backup/appdata", 0755, true);
+$pool(array($app => array("mounted" => "no"), "$app/db" => array("mounted" => "no"), "backup/plain" => array("mountpoint" => "/mnt/cache/appdata/plain", "mounted" => "no"), "backup/appdata/apple" => array("mounted" => "no"), "cache/appdata/new" => array()));
 put("$A/plain/data", "x");     // files that aren't in the dataset
 unlink("$A/new/data");         // a dataset with nothing in it
 foreach ( array("a link", "a user share") as $share ) {

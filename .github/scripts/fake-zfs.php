@@ -43,7 +43,8 @@ case "mount":
   $end();
 case "destroy":
   if ( count($inside) > 1 && ! in_array("-r", $argv) ) $end("cannot destroy '$name': filesystem has children\nuse '-r' to destroy the following datasets:\n");
-  if ( isset($pool[$name]["cloned"]) ) $end("cannot destroy '$name': filesystem has dependent clones\nuse '-R' to destroy the following datasets:\ncache/copy\n");
+  $clones = array_diff(array_column(array_intersect_key($pool, array_flip($inside)), "clones"), $inside, array("-"));
+  if ( $clones ) $end("cannot destroy '$name': filesystem has dependent clones\nuse '-R' to destroy the following datasets:\n" . implode("\n", $clones) . "\n");
   if ( in_array("-nvp", $argv) ) $end();
   $said = "";
   foreach ( preg_grep("/@/", $inside) as $each ) {
