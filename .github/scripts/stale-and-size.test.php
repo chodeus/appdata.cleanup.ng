@@ -1,8 +1,8 @@
 <?php
-// Stale templates, folder sizes, the scan's list, what a delete refuses, the folder tree and a file's preview. It writes the paths below, so run it only in a throwaway container:
+// Stale templates, folder sizes, the scan's list, what a delete refuses, the folder tree, a file's preview and ZFS datasets. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/dev/log", "/etc/libvirt", "/mnt/user", "/mnt/user0", "/mnt/cache", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/dev/log", "/etc/libvirt", "/mnt", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-pool", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -636,5 +636,143 @@ $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/tree")),
 clearstatcache();
 check("delete: a folder goes with its links, not what they point to", $reply === "deleted" && ! file_exists("$A/tree") && @file_get_contents("/mnt/user/other/<i>/film.mkv") === "x" && is_dir("$A/treehouse"), $reply);
 
+// Deleting a folder that is a ZFS dataset. zfs is fake-zfs.php, and the plugin a copy that reads the processes and mounts beside its pool
+unlink("$plugins/appdata.cleanup.ng");
+shell_exec("cp -r " . escapeshellarg(dirname($helpers, 2)) . " $plugins/appdata.cleanup.ng");
+foreach ( glob("$plugins/appdata.cleanup.ng/include/*.php") as $file ) put($file, str_replace('"/proc', '"/tmp/acng-pool/proc', file_get_contents($file)));
+copy(__DIR__ . "/fake-zfs.php", "/tmp/acng-bin/zfs");
+$proc = "/tmp/acng-pool/proc";
+$app = "cache/appdata/app";
+$pool = function($differs) use ($app, $proc) {   // app with db in it, a snapshot of each, and apple beside it, except for what $differs
+  wipe("/tmp/acng-pool"); wipe("/mnt/cache");
+  mkdir("/mnt/cache/appdata", 0755, true);
+  put("$proc/self/mountinfo", "36 25 0:30 / /mnt/cache rw shared:1 - zfs cache rw\n");
+  $sets = array_replace(array($app => array(), "$app@monday" => array(), "$app/db" => array(), "$app/db@monday" => array(), "cache/appdata/apple" => array()), $differs);
+  foreach ( $sets as $name => $set ) {
+    $sets[$name] += strpos($name, "@") ? array("type" => "snapshot", "mountpoint" => "-", "mounted" => "-", "clones" => "-", "userrefs" => 0) : array("type" => "filesystem", "mountpoint" => "/mnt/$name", "mounted" => "yes", "clones" => "-", "userrefs" => "-");
+    if ( $sets[$name]["type"] === "filesystem" ) put("/tmp/acng-pool/" . md5($name) . "/data", "x");
+  }
+  put("/tmp/acng-pool/zfs.json", json_encode($sets));
+  foreach ( $sets as $name => $set ) if ( $set["type"] === "filesystem" ) exec("zfs mount " . escapeshellarg($name));
+  foreach ( array_reverse($sets) as $name => $set ) if ( $set["mounted"] === "no" ) exec("zfs unmount " . escapeshellarg($name));
+  foreach ( $sets as $name => $set ) if ( isset($set["browsed"]) ) file_put_contents("$proc/self/mountinfo", "55 50 0:55 / /mnt/" . str_replace("@", "/.zfs/snapshot/", $name) . " rw - zfs $name ro\n", FILE_APPEND);
+};
+$process = function($pid, $program, $open = "", $container = "", $follows = false) use ($proc) {   // a container has its own copy of the mounts, at /all. One of its processes with a root of its own sees only www
+  put("$proc/$pid/comm", "$program\n");
+  put("$proc/$pid/cgroup", "0::/" . ( $container === "" ? "" : "docker/" . str_repeat($container, 64) ) . "\n");
+  if ( $container === "" ) symlink("../self/mountinfo", "$proc/$pid/mountinfo");
+  else put("$proc/$pid/mountinfo", isset($open["root"]) ? "70 60 0:70 / /www rw - zfs cache/appdata/www rw\n" : str_replace(" /mnt/cache/appdata/", " /all/", file_get_contents("$proc/self/mountinfo")));
+  foreach ( array("ns", "fd", "map_files") as $folder ) mkdir("$proc/$pid/$folder");
+  symlink("mnt:[$container]", "$proc/$pid/ns/mnt");
+  foreach ( array_filter((array)$open) as $link => $path ) symlink($path, "$proc/$pid/" . ( $link ?: "fd/4" ));
+  if ( $follows ) touch("$proc/$pid/follows");
+};
+$pooled = function() { return (string)shell_exec("zfs list -H -t all -o name,mounted"); };
+$docker = array("/containers/" . str_repeat("a", 64) . "/json" => '{"Name":"/filezilla"}', "/containers/" . str_repeat("b", 64) . "/json" => '{"Name":"/krusader"}');
+$open = array("$app/db" => array("open" => true));
+$has = "has this folder open.\nWhat to do: Stop it, then try again.";
+$outside = function($what) use ($app) { return "Not destroyed: zfs destroy -r would also destroy these, which are outside this folder.\n- $what\nWhat to do: Check them with zfs list -t all -r $app, destroy or move them yourself, then try again."; };
+$unread = "Not destroyed: what is in this ZFS dataset could not be checked.\nWhat to do: Try again, or check it with zfs list -t all -r $app.";
+$cases = array(   // what is there => how the pool differs, what runs, and what the page says of the folder: null when it is gone
+  "nothing uses it" => array(array(), array(), null),
+  "it has a mountpoint of its own" => array(array($app => array("own" => true)), array(), null),
+  "one of its snapshots was looked at" => array(array("$app@monday" => array("browsed" => true)), array(), null),
+  "a container that follows the server's mounts has them all" => array(array(), array(array(8, "java", "", "a", true)), null),
+  "a program has a file open" => array($open, array(array(7, "bash", "/mnt/cache/appdata/app/db/data"), array(8, "java", "/mnt/cache/appdata/app/db/data", "a"), array(9, "cat", "/mnt/cache/appdata/apple/data")), "bash (process 7) $has"),   // to java that path is a file of its own
+  "more programs than fit have it open" => array($open, array(array(6, "bash", array("cwd" => "/mnt/cache/appdata/app/db")), array(7, "cat", "/mnt/cache/appdata/app/db/data"), array(8, "tool", array("exe" => "/mnt/cache/appdata/app/db/data")), array(9, "sshd", array("root" => "/mnt/cache/appdata/app")), array(5, "python3", array("map_files/a-b" => "/mnt/cache/appdata/app/db/data"))),
+    "python3 (process 5), bash (process 6), cat (process 7) and 2 more have this folder open.\nWhat to do: Stop them, then try again."),
+  "a container that follows the server's mounts has a file open" => array($open, array(array(8, "java", "/all/app/db/data", "a", true)), "filezilla $has"),
+  "containers have their own copy of the mounts" => array(array(), array(array(7, "java", "", "a"), array(8, "sh", "", "a"), array(9, "node", "", "b")), "filezilla and krusader have this folder open.\nWhat to do: Stop them, then try again."),
+  "one process of the container is locked into a folder of it" => array(array(), array(array(10, "sftp", array("root" => "/home/web"), "a"), array(8, "sshd", "", "a")), "filezilla $has"),
+  "Docker doesn't know the container's name" => array(array(), array(array(8, "java", "", "c")), "A container $has"),
+  "it is open through a share" => array($open, array(array(7, "shfs", "/mnt/cache/appdata/app/db/data"), array(9, "smbd[10.0.0.2", "/mnt/cache/appdata/app/db")), "A program that uses /mnt/user and a computer on the network have this folder open.\nWhat to do: Stop them, then try again."),
+  "what has it open can't be found" => array($open, array(array(7, "bash")), "Not destroyed.\n- zfs unmount: cannot unmount '/mnt/cache/appdata/app/db': pool or dataset is busy\nWhat to do: Stop what uses it, or let it finish, then try again."),
+  "a dataset can't be mounted again" => array(array("$app/db" => array("canmount" => "off")), array(array(8, "java", "", "a")), "filezilla has this folder open.\n- Its files don't show until it is mounted again. zfs mount: cannot mount '$app/db': 'canmount' property is set to 'off'\nWhat to do: Stop it, then try again."),
+  "a snapshot is on hold" => array(array("$app/db@monday" => array("userrefs" => 1)), array(), "Not destroyed: these snapshots are on hold.\n- $app/db@monday\nWhat to do: See who holds them with zfs holds, release them if nothing needs them, then try again."),
+  "a snapshot is being sent" => array(array("$app/db@monday" => array("sent" => true), "$app/logs" => array()), array(), "Only partly destroyed.\n- zfs destroy -r: cannot destroy snapshot $app/db@monday: dataset is busy\n- Gone: $app@monday and $app/logs\nWhat to do: Stop what uses it, or let it finish, then try again."),
+  "a dataset in it was cloned from its snapshot" => array(array("$app@monday" => array("clones" => "$app/db")), array(), null),
+  "datasets elsewhere were" => array(array("$app@monday" => array("clones" => "cache/copy,$app/db"), "$app/db@monday" => array("clones" => "cache/other")), array(),
+    "Not destroyed: these were cloned from its snapshots and still need it.\n- cache/copy\n- cache/other\nWhat to do: For each one, run zfs promote and its name to keep it, or destroy it yourself, then try again."),
+  "a volume is in it" => array(array("$app/vm" => array("type" => "volume", "mountpoint" => "-", "mounted" => "-")), array(), $outside("$app/vm (a volume)")),
+  "a dataset in it isn't mounted" => array(array("$app/db" => array("mounted" => "no")), array(), $outside("$app/db (not mounted)")),
+  "a dataset in it is mounted elsewhere" => array(array("$app/db" => array("mountpoint" => "/mnt/cache/other")), array(), $outside("$app/db (mounted at /mnt/cache/other)")),
+  "a dataset in it is still mounted where it was before a rename" => array(array("$app/db" => array("at" => "/mnt/cache/before")), array(), $outside("$app/db (mounted at /mnt/cache/before)")),
+  "zfs can't list it" => array(array($app => array("unreadable" => true)), array(), $unread),
+  "a line of zfs's list can't be read" => array(array("$app/db" => array("mountpoint" => "/mnt/cache/appdata/app/d\tb")), array(), $unread),
+);
+$destroy = function($folder) use ($A) {
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/$folder"), "zfs" => "yes"), array());
+  clearstatcache();
+  return $reply;
+};
+wipe($A); symlink("/mnt/cache/appdata", $A);
+foreach ( $cases as $what => list($differs, $processes, $says) ) {
+  $pool($differs);
+  foreach ( $processes as $each ) $process(...$each);
+  $before = $pooled();
+  $line = logged(function() use (&$reply, $destroy) { $reply = $destroy("app"); });
+  $partly = strpos((string)$says, "Only partly") === 0;
+  check("zfs: $what: the reply", $reply === ( $says === null ? "deleted" : "refused " . ( $partly ? 0 : 1 ) . " of 1:\n$A/app\n$says" ), $reply);
+  check("zfs: $what: the log", strpos($line, $says === null ? "zfs destroy -r $app" : "refused/failed delete: $A/app ") !== false, $line);
+  if ( $says === null ) check("zfs: $what: it is all gone, and only it", $pooled() === "cache/appdata/apple\tyes\n" && ! file_exists("$A/app") && is_file("$A/apple/data"), $pooled());
+  elseif ( $partly ) check("zfs: $what: only what the reply names is gone", $pooled() === str_replace(array("$app@monday\t-\n", "$app/logs\tyes\n"), "", $before) && is_file("$A/app/db/data"), $pooled());
+  elseif ( ! isset($differs["$app/db"]["canmount"]) ) check("zfs: $what: nothing is gone", $pooled() === $before && is_file("$A/app/data"), $pooled());
+}
+$pool(array());
+$line = logged(function() use (&$reply, $destroy) { $reply = $destroy("apple"); });
+check("zfs: one with nothing in it goes without -r", $reply === "deleted" && strpos($line, "zfs destroy cache/appdata/apple") !== false && strpos($pooled(), "apple") === false && is_file("$A/app/db/data"), $reply . $line);
+$pool(array($app => array("under" => true)));
+$reply = $destroy("app");
+check("zfs: files that were under it stay, and the reply says so", $reply === "refused 0 of 1:\n$A/app\nThe dataset is deleted, but files that were hidden under it are still in the folder.\nWhat to do: Look inside, then delete the folder too if nothing needs them." && $pooled() === "cache/appdata/apple\tyes\n" && is_file("$A/app/under"), $reply . $pooled());
+$pool(array($app => array("suspends" => true)));
+$reply = $destroy("app");
+$gone = "cannot open '%s': pool I/O is currently suspended\n";
+check("zfs: the pool stops answering", $reply === "refused 1 of 1:\n$A/app\nNot destroyed.\n- zfs destroy -r: " . sprintf($gone, $app) . "- Its files don't show until it is mounted again. zfs mount: " . sprintf($gone, $app) . "- Its files don't show until it is mounted again. zfs mount: " . sprintf($gone, "$app/db") . "What to do: Solve what zfs says, then try again.", $reply);
+$pool(array("cache/appdata/my app" => array(), "cache/appdata/my app/vm" => array("type" => "volume", "mountpoint" => "-", "mounted" => "-")));
+$reply = $destroy("my app");
+check("zfs: a command to type has the space in a name escaped", strpos($reply, "Check them with zfs list -t all -r cache/appdata/my\\ app, destroy") !== false, $reply);
+$pool(array());
+$before = $pooled();
+file_put_contents("$proc/self/mountinfo", "60 36 0:60 / /mnt/cache/appdata/app/tmp rw - tmpfs none rw\n", FILE_APPEND);
+$reply = $destroy("app");
+check("zfs: another filesystem in it is named, and nothing is gone", $reply === "refused 1 of 1:\n$A/app\nAnother filesystem is mounted inside it.\n- /mnt/cache/appdata/app/tmp\nWhat to do: Unmount or delete that first, then try again." && $pooled() === $before, $reply . $pooled());
+$pool(array());
+file_put_contents("$proc/self/mountinfo", "60 36 0:60 /  rw - tmpfs none rw\n", FILE_APPEND);   // no mount point in it
+$reply = $destroy("app");
+check("zfs: a line of the mount table can't be read, and nothing is gone", $reply === "refused 1 of 1:\n$A/app\n$unread" && $pooled() === $before, $reply . $pooled());
+$pool(array("usb" => array("mountpoint" => "/mnt/cache/appdata/usb"), "usb/x" => array("mountpoint" => "/mnt/cache/appdata/usb/x")));
+$reply = $destroy("usb");
+check("zfs: a whole pool isn't destroyed", strpos($reply, "refused 1 of 1:\n$A/usb\nNot destroyed: this is a whole ZFS pool.") === 0 && is_file("$A/usb/x/data"), $reply);
+// The folder of a dataset that isn't mounted only looks empty: it is neither offered nor deleted, whether the appdata share is a link or not.
+// A backup pool's unmounted copy says nothing about files here, nor about another pool's empty folder, except through /mnt/user when its own folder is there (left's, not old's)
+@mkdir("/mnt/backup/appdata", 0755, true);
+$pool(array($app => array("mounted" => "no"), "$app/db" => array("mounted" => "no"), "cache/appdata/my app" => array("mounted" => "no"), "backup/plain" => array("mountpoint" => "/mnt/cache/appdata/plain", "mounted" => "no"), "backup/appdata/apple" => array("mounted" => "no"), "backup/appdata/left" => array("mounted" => "no"), "backup/appdata/old" => array("mounted" => "no"), "cache/appdata/new" => array()));
+rmdir("/mnt/backup/appdata/old");
+put("$A/plain/data", "x");     // files that aren't in the dataset
+unlink("$A/new/data");         // a dataset with nothing in it
+$notMounted = "isn't mounted, so its files don't show here.\nWhat to do: Mount it with zfs mount";
+foreach ( array("a link" => array("$A/left"), "a user share" => array()) as $share => $left ) {
+  if ( $share !== "a link" ) { unlink($A); shell_exec("cp -r /mnt/cache/appdata $A"); }
+  foreach ( array("left", "old") as $folder ) @mkdir("$A/$folder");
+  $list = scan(array(), "yes");
+  check("zfs: with appdata $share, the folder of an unmounted dataset isn't offered", $list === array_merge(array($unsaved[0], "$A/apple"), $left, array("$A/new", "$A/old", "$A/plain")), json_encode($list));
+  $reply = $destroy("my app");
+  check("zfs: with appdata $share, nor is it deleted", is_dir("$A/my app") && $reply === "refused 1 of 1:\n$A/my app\nThe ZFS dataset cache/appdata/my app $notMounted cache/appdata/my\\ app, then try again.", $reply);
+  $reply = $destroy("left");
+  check("zfs: with appdata $share, an empty folder with an unmounted copy on another pool", $reply === ( $left ? "deleted" : "refused 1 of 1:\n$A/left\nThe ZFS dataset backup/appdata/left $notMounted backup/appdata/left, then try again." ), $reply);
+}
+// Through /mnt/user0 a disk's folder is part of the folder, a pool's isn't
+dockerCfg("/mnt/user0/appdata");
+wipe($A); wipe("/mnt/user0");
+@mkdir("/mnt/disk1/appdata", 0755, true);
+$pool(array("disk1/appdata/left" => array("mounted" => "no"), "backup/appdata/old" => array("mounted" => "no")));
+foreach ( array("left", "old") as $folder ) @mkdir("/mnt/user0/appdata/$folder", 0755, true);
+$list = scan(array(), "yes");
+check("zfs: with appdata at /mnt/user0, the folder of an unmounted dataset on a disk isn't offered, one with a copy on a pool is", $list === array($unsaved[0], "/mnt/user0/appdata/old", "/mnt/cache/appdata/app", "/mnt/cache/appdata/apple"), json_encode($list));
+foreach ( array("left" => "refused 1 of 1:\n/mnt/user0/appdata/left\nThe ZFS dataset disk1/appdata/left $notMounted disk1/appdata/left, then try again.", "old" => "deleted") as $folder => $says ) {
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("/mnt/user0/appdata/$folder")), array());
+  check("zfs: with appdata at /mnt/user0, a delete of $folder", $reply === $says, $reply);
+}
+
 if ( $fail ) exit(1);
-echo "stale template, folder size, scan list, delete, tree and preview tests passed\n";
+echo "stale template, folder size, scan list, delete, tree, preview and ZFS tests passed\n";

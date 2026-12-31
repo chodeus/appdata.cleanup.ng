@@ -11,6 +11,7 @@ require_once("/usr/local/emhttp/plugins/community.applications/include/helpers.p
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/inuse.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/leftovers.php");
+require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/zfsdestroy.php");
 
 switch ($_POST['action']) {
 
@@ -135,7 +136,7 @@ case "deleteAppdata":
     break;
   }
   $refused = array();
-  $partly = 0;   # folders rm got partway through: they are listed, but not counted as untouched
+  $partly = 0;   # folders a delete got partway through: they are listed, but not counted as untouched
   foreach ($folders as $path) {
     $path = rawurldecode((string)$path);   # from appdataCleanupNgUrlPath()
     if ( $path === "" ) { $refused[] = appdataCleanupNgExplain("(empty path)","The page sent an empty path","Reload the page and try again"); continue; }
@@ -150,17 +151,9 @@ case "deleteAppdata":
         $refused[] = appdataCleanupNgExplain($path,"A ZFS dataset, and ZFS dataset deletion is off","Tick \"Allow ZFS dataset deletion\" in the Danger Zone, then try again");
         continue;
       }
-      $r = appdataCleanupNgZfsDestroy($dataset);
-      if ( $r['ok'] ) {
-        appdataCleanupNgLog("zfs destroy".($r['recursive'] ? " -r" : "")." ".$dataset,LOG_INFO);
-      } else {
-        appdataCleanupNgLog("zfs destroy failed for ".$dataset.": ".$r['message'],LOG_WARNING);
-        # mountpoints are anyone's to name: Explain puts each on one line of its own
-        if ( isset($r['outside']) ) $refused[] = appdataCleanupNgExplain($path,"Not destroyed: zfs destroy -r would also destroy these child datasets, which are outside this folder",
-          "Check them with zfs list -r ".$dataset.", destroy or move them yourself, then try again",$r['outside']);
-        else if ( isset($r['blocked']) ) $refused[] = appdataCleanupNgExplain($path,"Not destroyed: ".$r['blocked'],"Try again, or check them with zfs list -r ".$dataset);
-        else $refused[] = appdataCleanupNgExplain($path,"Not destroyed: zfs destroy failed","If the dataset is busy, stop what uses it, then try again",array_filter(array($r['message']),"strlen"));
-      }
+      $why = appdataCleanupNgZfsDestroy($dataset);
+      if ( isset($why['partly']) ) $partly++;
+      if ( $why ) $refused[] = appdataCleanupNgExplain($path,$why['problem'],$why['next'],$why['details'] ?? array());
       continue;
     }
     # never rm -rf across a mount boundary that isn't a recognized dataset
@@ -180,10 +173,10 @@ case "deleteAppdata":
     if ( $rmRc !== 0 || @file_exists($real) ) {
       # rm names the blocker (busy, permission); one clean line, since it can echo hostile file names
       $partly++;
-      @unlink(appdataCleanupNgSizeCacheFile());   # the sizes in it are from before
       $refused[] = appdataCleanupNgExplain($path,"Not fully deleted","A file may be in use or read-only. Check the System Log, then try again",array_slice($rmOut,0,3));
     }
   }
+  if ( $partly ) @unlink(appdataCleanupNgSizeCacheFile());   # the sizes in it are from before
   if ( ! empty($refused) ) {
     appdataCleanupNgLog("refused/failed delete: ".implode(", ",$refused),LOG_WARNING);
     echo "refused ".(count($refused)-$partly)." of ".count($folders).":\n".implode("\n\n",$refused);

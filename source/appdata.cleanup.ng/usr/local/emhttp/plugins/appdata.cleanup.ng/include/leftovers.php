@@ -47,6 +47,8 @@ function appdataCleanupNgObjection($folder,$taken,&$real = null) {
   if ( $real === false ) return array("problem"=>"Already gone","next"=>"Reload the page");
   # a link would pass the checks under its own name while rm or zfs acts on its target
   if ( appdataCleanupNgIsLinked($folder) || ! appdataCleanupNgPathWithinAppdata($real) ) return array("problem"=>"A link on this path leads to ".$real.", so this plugin won't delete it","next"=>$yourself);
+  $hidden = appdataCleanupNgZfsNotMounted($real);
+  if ( $hidden !== "" ) return array("problem"=>"The ZFS dataset ".$hidden." isn't mounted, so its files don't show here","next"=>"Mount it with ".appdataCleanupNgZfsCommand("mount",$hidden).", then try again");
   return appdataCleanupNgUsedBy(appdataCleanupNgPathViews($real),$taken);
 }
 
