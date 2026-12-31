@@ -38,14 +38,6 @@ jobs:
       - name: Every plugin function called is defined
         run: php -d short_open_tag=1 .github/scripts/check-plugin-functions.php source
 
-      # It creates folders under /mnt, so only inside this throwaway container.
-      # Docker's official images from its AWS copy: Docker Hub locks out GitHub's shared runners at times
-      - name: A delete reaches nothing outside the folder
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
-        with:
-          entrypoint: php
-          args: .github/scripts/delete-scope.test.php
-
       # Community Applications' shipped package (readXmlFile), pinned by commit and md5
       - name: Fetch the template reader
         run: |
@@ -54,39 +46,31 @@ jobs:
           mkdir -p .ca-reader
           tar --warning=no-unknown-keyword -xJf "$RUNNER_TEMP/ca.txz" -C .ca-reader ./usr/local/emhttp/plugins/community.applications/include/helpers.php
 
-      - name: Stale templates and folder sizes
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
-        env:
-          ACNG_TEST_CA_HELPERS: .ca-reader/usr/local/emhttp/plugins/community.applications/include/helpers.php
-        with:
-          entrypoint: php
-          args: .github/scripts/stale-and-size.test.php
-
       - name: Validate plugin manifest (XML)
         run: xmllint --noout plugins/appdata.cleanup.ng.plg
 
-      # It writes /boot/config and /mnt/user/appdata, so only inside this throwaway container.
-      - name: Compose protection and the ignore list
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
-        with:
-          entrypoint: php
-          args: .github/scripts/compose-protection.test.php
-
       # The plugin reads stacks with docker compose itself; this runner's copy is the real thing to test against.
-      - name: Hand this runner's docker compose to the next step
+      - name: Hand this runner's docker compose to the tests
         run: |
           mkdir -p .compose-bin
           cp "$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')" .compose-bin/docker-compose
           .compose-bin/docker-compose version
 
-      # It writes /boot/config and /mnt/user/appdata, so only inside this throwaway container.
-      - name: Docker compose reads the stacks
-        uses: docker://public.ecr.aws/docker/library/php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
-        env:
-          ACNG_TEST_COMPOSE: .compose-bin/docker-compose
-        with:
-          entrypoint: php
-          args: .github/scripts/compose-config.test.php
+      # They write /boot/config and /mnt, so only inside a throwaway container. On the oldest and the newest PHP that Unraid 6.10 and later ship
+      - name: Tests
+        run: |
+          status=0
+          for version in 7.4 8.4; do
+            image=$(bash .github/scripts/php_image.sh "$version")
+            for test in delete-scope stale-and-size compose-protection compose-config; do
+              echo "PHP $version, $test:"
+              docker run --rm -v "$PWD:/repo" -w /repo \
+                -e ACNG_TEST_CA_HELPERS=.ca-reader/usr/local/emhttp/plugins/community.applications/include/helpers.php \
+                -e ACNG_TEST_COMPOSE=.compose-bin/docker-compose \
+                "$image" php ".github/scripts/$test.test.php" || status=1
+            done
+          done
+          exit $status
 
       - name: Checkout release scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
