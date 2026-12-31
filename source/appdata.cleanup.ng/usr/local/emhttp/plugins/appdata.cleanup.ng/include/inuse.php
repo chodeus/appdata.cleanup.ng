@@ -1,7 +1,6 @@
 <?PHP
-# What on this server uses which folders, and which the user wants left alone. What can't be read comes back as null, and then
-# nothing may be offered or deleted; for Compose stacks see appdataCleanupNgInUseByStacks().
-# While the VM service is off its VMs can't be known. That alone blocks nothing, unless it keeps them right in the appdata share
+# What on this server uses which folders, and which the user wants left alone. What can't be read comes back as null: then nothing may be offered
+# or deleted. While the VM service is off its VMs can't be known, which alone blocks nothing, unless it keeps them right in the appdata share
 
 # why nothing is offered or deleted when Docker can't say which folders are in use
 function appdataCleanupNgDockerRefusal($running) {
@@ -45,6 +44,26 @@ function appdataCleanupNgContainers(&$why = null) {
   return $containers;
 }
 
+# the Docker volumes, name => host paths; null, with $why for the user, when Docker can't list them all
+function appdataCleanupNgVolumes(&$why = null) {
+  $why = appdataCleanupNgDockerRefusal(true);
+  $answer = appdataCleanupNgDockerGet("/volumes");
+  if ( $answer === null || ! array_key_exists("Volumes",$answer) ) return null;
+  if ( ! empty($answer['Warnings']) ) {   # a volume plugin that fails: its volumes may not be in the list
+    $why = appdataCleanupNgExplain("","Docker can't list every volume, so the plugin can't tell which folders are in use",
+      "Start the volume plugin it names again, or remove it and restart Docker, then try again",$answer['Warnings']);
+    return null;
+  }
+  $volumes = array();
+  foreach ( (array)$answer['Volumes'] as $volume ) {
+    # its folder is where a volume plugin mounts it, or in an option: a bind's "device", or the list in an overlay's "o" (\, and \: are part of a name)
+    $options = (array)($volume['Options'] ?? array());
+    preg_match_all('#/(?:[^,:\\\\]|\\\\.)*#',(string)($options['o'] ?? ""),$listed);
+    $volumes[$volume['Name'] ?? ""] = array_merge(array($volume['Mountpoint'] ?? ""),array_values($options),preg_replace('/\\\\(.)/','$1',$listed[0]));
+  }
+  return $volumes;
+}
+
 # the VMs, name => host paths in its settings; null when they can't be read, or aren't there though they are $needed
 function appdataCleanupNgVms($needed) {
   $dir = "/etc/libvirt/qemu";   # on libvirt.img, mounted while the VM service runs: without it not there, so an empty one means no VMs
@@ -66,20 +85,32 @@ function appdataCleanupNgVms($needed) {
   return $vms;
 }
 
+# true when the VM service is off but was set up, so there may be VMs whose folders can't be known
+function appdataCleanupNgVmsUnknown() {
+  $service = appdataCleanupNgReadSettings("/boot/config/domain.cfg");
+  return ( $service['SERVICE'] ?? "" ) !== "enable" && is_file($service['IMAGE_FILE'] ?? "");
+}
+
+# the Compose Manager stacks, name on the page => host paths; null, with $why for the user, when they can't all be read
+function appdataCleanupNgStacks(&$why = null) {
+  $paths = appdataCleanupNgComposeReferencedPaths($unread,$rootBound);
+  $why = $paths === null
+    ? appdataCleanupNgExplain("","Compose Manager's stacks can't be found, so the plugin can't tell which folders they use","Check the stacks folder in Compose Manager's settings, and that its disk is mounted, then try again",$unread)
+    : appdataCleanupNgExplain("","A Docker Compose stack can't be fully read, so the plugin can't tell which folders it uses","Fix or remove the stack in Compose Manager, then try again",$unread);
+  if ( $unread ) return null;
+  $stacks = array("Compose stacks"=>$paths);
+  foreach ( $rootBound as $name ) $stacks[$name." (Compose stack)"] = appdataCleanupNgAppdataRoots();
+  return $stacks;
+}
+
 # everything that uses folders: its name on the page, its host paths, and the problem and next step a refusal of one gives
 # (see appdataCleanupNgExplain); null, with $why for the user, when some of it can't be read
 function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $why = appdataCleanupNgSettingsRefusal("The ignore list","which folders to leave alone");
   $ignored = appdataCleanupNgReadIgnoreList();
   if ( $ignored === null ) return null;
-  $why = appdataCleanupNgDockerRefusal(true);
-  $volumes = appdataCleanupNgDockerGet("/volumes");
-  if ( $volumes === null || ! array_key_exists("Volumes",$volumes) ) return null;
-  if ( ! empty($volumes['Warnings']) ) {   # a volume plugin that fails: its volumes may not be in the list
-    $why = appdataCleanupNgExplain("","Docker can't list every volume, so the plugin can't tell which folders are in use",
-      "Start the volume plugin it names again, or remove it and restart Docker, then try again",$volumes['Warnings']);
-    return null;
-  }
+  $volumes = appdataCleanupNgVolumes($why);
+  if ( $volumes === null ) return null;
   $why = appdataCleanupNgSettingsRefusal("Unraid's Docker settings","where Docker keeps its storage");
   $docker = appdataCleanupNgReadSettings("/boot/config/docker.cfg");
   if ( empty($docker['DOCKER_IMAGE_FILE']) ) return null;   # Docker runs, so they name it
@@ -91,20 +122,17 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $vms = appdataCleanupNgVms(( $service['SERVICE'] ?? "" ) === "enable" || appdataCleanupNgIsAppdataRoot($service['DOMAINDIR'] ?? ""));
   $why = appdataCleanupNgExplain("","The settings of the VMs can't be read, so the plugin can't tell which folders they use","Check in Settings, VM Manager that the VM service runs, then try again");
   if ( $vms === null ) return null;
+  $stacks = appdataCleanupNgStacks($why);
+  if ( $stacks === null ) return null;
   $users = array();
   $add = function($name,$paths,$problem,$next) use (&$users) {
     $users[] = array("name"=>(string)$name,"paths"=>appdataCleanupNgAbsolutePaths($paths),"problem"=>$problem,"next"=>$next);
   };
-  foreach ( $containers as $name => $paths ) $add($name,$paths,"Mapped into an installed container","Remove the container, or change its mapping, first");
-  foreach ( (array)$volumes['Volumes'] as $volume ) {
-    # its folder is where a volume plugin mounts it, or in an option: a bind's "device", or the list in an overlay's "o" (\, and \: are part of a name)
-    $options = (array)($volume['Options'] ?? array());
-    preg_match_all('#/(?:[^,:\\\\]|\\\\.)*#',(string)($options['o'] ?? ""),$listed);
-    $paths = array_merge(array($volume['Mountpoint'] ?? ""),array_values($options),preg_replace('/\\\\(.)/','$1',$listed[0]));
-    $name = $volume['Name'] ?? "";
-    $add($name." (Docker volume)",$paths,"Used by the Docker volume ".$name,"If nothing needs it any more, run docker volume rm ".$name.", then try again");
-  }
-  foreach ( $vms as $name => $paths ) $add($name." (VM)",$paths,"Used by the VM ".$name,"Change the VM so it doesn't use this folder, or remove the VM, then try again");
+  # before the containers: one that a stack made comes back until the stack is gone
+  foreach ( $stacks as $name => $paths ) $add($name,$paths,"A Compose stack uses this folder, so it was kept","To delete it, remove the stack, or its mapping, in Compose Manager first");
+  foreach ( $containers as $name => $paths ) $add($name,$paths,$name." is installed and uses this folder, so it was kept","To delete it, remove ".$name.", or its mapping, first");
+  foreach ( $volumes as $name => $paths ) $add($name." (Docker volume)",$paths,"The Docker volume ".$name." uses this folder, so it was kept","If nothing needs that volume any more, run docker volume rm ".$name.", then try again");
+  foreach ( $vms as $name => $paths ) $add($name." (VM)",$paths,"The VM ".$name." uses this folder, so it was kept","To delete it, remove the VM, or change its settings, first");
   $add("Docker",array($docker['DOCKER_IMAGE_FILE']),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
   $places = array($service['IMAGE_FILE'] ?? "",$service['DOMAINDIR'] ?? "",$service['MEDIADIR'] ?? "",$service['VIRTIOISO'] ?? "");
   $add("VM service",$places,"The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
@@ -134,13 +162,6 @@ function appdataCleanupNgInUse($users) {
     }
   }
   return $inUse;
-}
-
-# the folders Compose Manager's stacks use, also stopped ones, the way appdataCleanupNgInUse() gives them. $uncertain names
-# the stacks that can't be read: then nothing may be deleted, and the extra scan may offer nothing
-function appdataCleanupNgInUseByStacks(&$uncertain = null,&$rootBound = null) {
-  $stack = array("problem"=>"Used by a Compose stack","next"=>"Remove the stack, or its mapping, in Compose Manager first");
-  return array_fill_keys(appdataCleanupNgComposeReferencedPaths($uncertain,$rootBound),$stack);
 }
 
 # the user of a folder, by any of its $names: it uses something in the folder, or something the folder is in; null when there is none

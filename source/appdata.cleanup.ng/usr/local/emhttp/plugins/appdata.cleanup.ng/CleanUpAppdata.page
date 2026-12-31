@@ -5,6 +5,7 @@ Icon="paint-brush"
 <?
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/caCredits.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php");
+require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/inuse.php");
 
 $plugin = "appdata.cleanup.ng";
 $dockerRunning = is_dir("/var/lib/docker/tmp") ? "true" : "false";
@@ -25,11 +26,8 @@ function tr($string,$ret=false) {
 <script src="<?autov('/webGui/javascript/jquery.filetree.js')?>" charset="utf-8"></script>
 <style>
 .acng-intro { margin:6px 0 10px; opacity:.95; font-size:1.05em; line-height:1.4; }
-.acng-bullets { margin:0 0 14px; padding-left:22px; opacity:.9; font-size:1em; line-height:1.5; }
-.acng-bullets li { margin:3px 0; }
 .acng-detected { margin:0 0 14px; font-size:.95em; opacity:.9; }
 .acng-detected code { padding:1px 6px; border-radius:3px; background:rgba(128,128,128,.15); }
-.acng-detected-note { opacity:.65; font-size:.9em; }
 .acng-notice { padding:.8rem 1rem; border:1px solid rgba(230,140,0,.6); border-left:5px solid #e67e00; background:rgba(230,140,0,.15); border-radius:6px; margin:12px 0 18px; font-weight:600; }
 .acng-notice .acng-warn { font-size:1.25em; margin-right:4px; }
 .acng-toolbar { display:flex; align-items:center; flex-wrap:wrap; margin:8px 0; }
@@ -61,8 +59,14 @@ function tr($string,$ret=false) {
 .acng-refusal { display:block; text-align:left; margin:0 0 .9em; overflow-wrap:anywhere; }
 .acng-refusal-path { font-weight:600; }
 .acng-next { font-style:italic; }
+.acng-scroll { max-height:40vh; overflow:auto; }
+.acng-more { -webkit-mask-image:linear-gradient(#000 calc(100% - 4em),transparent); mask-image:linear-gradient(#000 calc(100% - 4em),transparent); }
+.acng-goes { margin-top:.8em; text-align:left; }
+.acng-goes > div { display:flex; flex-wrap:wrap; align-items:baseline; margin:0 0 .8em; }
+.acng-goes .acng-app, .acng-goes .acng-tname { flex:0 1 auto; margin-right:12px; }
+.acng-goes .acng-path, .acng-goes .acng-ipath, .acng-goes .acng-warning { order:1; flex-basis:100%; margin-left:0; opacity:1; }
+.acng-warning { color:#cc5200; font-weight:600; }
 .acng-zfs { display:inline-block; margin-left:8px; padding:0 6px; font-size:.7em; font-weight:600; color:#fff; background:#7e57c2; border-radius:3px; vertical-align:middle; }
-.acng-notpl { display:inline-block; margin-left:8px; padding:0 6px; font-size:.7em; font-weight:600; color:#fff; background:#e67e00; border-radius:3px; vertical-align:middle; }
 .acng-ignored { margin:12px 0; padding:8px 12px; border:1px dashed rgba(128,128,128,.3); border-radius:6px; }
 .acng-sub { font-weight:600; font-size:.85em; opacity:.7; margin-bottom:6px; }
 .acng-irow { display:flex; align-items:center; padding:3px 0; }
@@ -91,7 +95,7 @@ input[type='button'].acng-tpl-delete:hover { background:#b92828; }
 .acng-browse, .acng-ignore, .acng-unignore { padding-top:6px; padding-bottom:9px; font-size:.9em; opacity:.75; }
 .acng-fsopt, .acng-zfs-opt { padding-left:26px; }
 .acng-fsopt > input, .acng-zfs-opt > input { margin-left:-22px; }
-.acng-app > span, .acng-zfs-opt > .acng-zfs { margin-left:0; }
+.acng-app > span { margin-left:0; }
 }
 </style>
 <script>
@@ -105,9 +109,6 @@ $(function() {
 			var result = JSON.parse(data);
 			$("#version").html(result.installedVersion);
 		});
-	}
-	if ( typeof addBannerWarning === "function" ) {
-		addBannerWarning("<?tr("The author takes no responsibility if you blindly accept the folders offered to delete")?>",false,true);
 	}
 	$(document).on("change",".appdata",function(){ updateDeleteButton(); updateSelectAllLabel(); });
 	if ( "<?=$dockerRunning?>" == "false" ) {
@@ -124,16 +125,17 @@ function updateDeleteButton() {
 	$("#deleteButton").prop("disabled", $(".appdata:checked").length === 0);
 }
 
+// Select All leaves out the rows that need a look first
+function acngSelectable() { return $(".appdata").not(".acng-look"); }
+function acngAllSelected() { return acngSelectable().length > 0 && acngSelectable().not(":checked").length === 0; }
+
 function updateSelectAllLabel() {
-	var boxes = $(".appdata");
-	var allChecked = boxes.length > 0 && boxes.filter(":checked").length === boxes.length;
-	$("#selectAll").val(allChecked ? "<?tr("Deselect All")?>" : "<?tr("Select All")?>");
+	$("#selectAll").val(acngAllSelected() ? "<?tr("Deselect All")?>" : "<?tr("Select All")?>");
 }
 
 function toggleSelectAll() {
-	var boxes = $(".appdata");
-	var allChecked = boxes.length > 0 && boxes.filter(":checked").length === boxes.length;
-	boxes.prop("checked", !allChecked);
+	if ( acngAllSelected() ) $(".appdata").prop("checked", false);
+	else acngSelectable().prop("checked", true);
 	updateDeleteButton();
 	updateSelectAllLabel();
 }
@@ -183,33 +185,67 @@ function acngRefusalHtml(block, withPath) {
 	}).join("<br>") + "</span>";
 }
 
+// a dialog with a list: a long one scrolls, and its last lines are faded while there is more below
+function acngListDialog(options, confirmed) {
+	swal(options, confirmed);
+	$(".sweet-alert .acng-scroll").on("scroll", function() {
+		$(this).toggleClass("acng-more", this.scrollHeight - this.scrollTop - this.clientHeight > 1);
+	}).trigger("scroll");
+}
+
+// the plugin's reply, trimmed. "" when Unraid answered in its place: a page from before a restart gets nothing, a logged-out one the login page
+function acngReply(data) {
+	var reply = $.trim(String(data || ""));
+	return /^<!doctype/i.test(reply) ? "" : reply;
+}
+
 // "refused N of M:" then a block per item; anything else refuses the whole request
 function acngShowRefusal(reply) {
 	var m = /^refused (\d+) of (\d+):\n([\s\S]*)$/.exec(reply);
 	var partial = m !== null && m[1] !== m[2];
-	var blocks = m ? m[3].split("\n\n") : [reply || "<?tr("The server did not answer")?>"];
+	var blocks = m ? m[3].split("\n\n") : [reply || "<?tr("This page is out of date, or you were logged out.")?>\n<?tr("What to do: Reload the page, then try again.")?>"];
 	var html = blocks.map(function(block) { return acngRefusalHtml(block, m !== null); }).join("");
-	swal({title: partial ? "<?tr("Deletion incomplete")?>" : "<?tr("Nothing was deleted")?>", text: html, type: partial ? "warning" : "error", html: true});
+	acngListDialog({title: partial ? "<?tr("Deletion incomplete")?>" : "<?tr("Nothing was deleted")?>", text: "<div class='acng-scroll'>" + html + "</div>", type: partial ? "warning" : "error", html: true});
+}
+
+// the ticked rows as the list shows them, each with its warning if it has one
+function acngTicked(boxes) {
+	return "<div class='acng-scroll acng-goes'>" + boxes.map(function() {
+		var shown = $(this).siblings("span").map(function() { return this.outerHTML; }).get().join("");
+		return "<div>" + shown + "<span class='acng-warning'>" + acngEscapeHtml($(this).data("warning") || "") + "</span></div>";
+	}).get().join("") + "</div>";
 }
 
 function deleteSelectedTemplates() {
-	var files = [];
-	$('.staletpl:checked').each(function(){ files.push($(this).val()); });
+	var boxes = $(".staletpl:checked"), files = boxes.map(function() { return $(this).val(); }).get();
 	if ( ! files.length ) return;
-	swal({
-		title: "<?tr("Delete selected templates?")?>",
-		text: "<?tr("This removes the saved container config for the selected templates only - not images or containers. You can re-add them later from Community Applications.")?>",
+	var folder = boxes.filter("[data-folder]").length ? " " + acngCount(files.length, "<?tr("Want its appdata folder gone too? Delete that first.")?>", "<?tr("Want their appdata folders gone too? Delete those first.")?>") : "";
+	acngListDialog({
+		title: acngCount(files.length, "<?tr("Delete this template?")?>", "<?tr("Delete these %d templates?")?>"),
+		text: acngCount(files.length, "<?tr("This deletes your own settings for this app (ports, paths, keys). If you install it again, it starts with default settings.")?>",
+			"<?tr("This deletes your own settings for these apps (ports, paths, keys). If you install one again, it starts with default settings.")?>") + folder + acngTicked(boxes),
 		type: "warning",
+		html: true,
 		showCancelButton: true,
-		confirmButtonText: "<?tr("Delete templates")?>",
-		closeOnConfirm: true
-	}, function() {
-		$.post(caURL,{action:'deleteTemplates',files:files,csrf_token:csrf_token},function(data) {
-			var reply = $.trim(String(data || ""));
-			if ( ! /^deleted \d+$/.test(reply)) acngShowRefusal(reply);
-			loadAppdata();
-		});
-	});
+		confirmButtonText: "<?tr("Delete")?>",
+		closeOnConfirm: false,
+		showLoaderOnConfirm: true
+	}, function() { acngDelete({action:'deleteTemplates',files:files}, swal.close); });
+}
+
+function acngCount(n, one, many) { return n === 1 ? one : many.replace("%d", n); }
+
+// post a delete and say how it ended: gone() when all of it went
+function acngDelete(fields, gone) {
+	function ended(data) {
+		var reply = acngReply(data);
+		if ( /^deleted( \d+)?$/.test(reply) ) gone();
+		else acngShowRefusal(reply);
+	}
+	$.post(caURL, $.extend({csrf_token:csrf_token}, fields)).done(ended).fail(function(xhr) {
+		if ( xhr.status === 403 ) ended("");   // Unraid turned it down, so the plugin never got it
+		else swal("<?tr("No answer yet")?>","<?tr("Some of it may already be gone, and it may still be deleting. Check the list again in a few minutes.")?>","warning");   // it goes on without its reply
+	}).always(loadAppdata);
 }
 
 function toggleSelectAllTemplates(btn) {
@@ -242,39 +278,25 @@ function myAlert(description,textdescription,textimage,imagesize, outsideClick, 
 }
 
 function loadAppdata() {
-	$("#settings").html("<img src='/plugins/appdata.cleanup.ng/images/spinner2.gif' width='48px'> <?tr("Finding orphaned appdata")?>");
+	var noAnswer = "<div class='acng-empty'><?tr("The scan did not answer. Reload the page to try again.")?></div>";
+	$("#settings").html("<img src='/plugins/appdata.cleanup.ng/images/spinner2.gif' width='48px'> <?tr("Finding leftover folders")?>");
 	$.post(caURL,{action:'getOrphanAppdata',fsscan:($('#fsScan').is(':checked')?'yes':'no'),stale:($('#staleScan').is(':checked')?'yes':'no'),csrf_token:csrf_token},function(data) {
-		$("#settings").html(data || "");
-		$("#selectAll").prop("disabled", $('.appdata').length === 0);
+		$("#settings").html(acngReply(data) || noAnswer);
+		$("#selectAll").prop("disabled", acngSelectable().length === 0);
+		$(".acng-zfs-opt").toggle($(".appdata[data-zfs]").length > 0);
 		updateDeleteButton();
 		updateSelectAllLabel();
-	}).fail(function() {
-		$("#settings").html("<div class='acng-empty'><?tr("The scan did not answer. Reload the page to try again.")?></div>");
-	});
+	}).fail(function() { $("#settings").html(noAnswer); });
 	$("#deleteButton").prop("disabled",true);
 }
 
 function deleteAppdata() {
-	var folders = [], names = [];
-	var zfsCount = 0;
-	$('.appdata:checked').each(function() {
-		folders.push($(this).val());
-		names.push($(this).closest(".acng-row").find(".acng-path").text());
-		if ( $(this).data("zfs") ) zfsCount++;
-	});
-
-	var displayPaths = names.map(acngEscapeHtml).join(", ");
-	var zfsWarn = "";
-	if ( zfsCount > 0 ) {
-		if ( $('#zfsEnable').is(':checked') ) {
-			zfsWarn = "<br><br><b style='color:#c0392b'>&#9888; " + zfsCount + " <?tr("ZFS dataset(s) selected - these are removed with zfs destroy, which also deletes their snapshots and any child datasets inside the folder (no recovery).")?></b>";
-		} else {
-			zfsWarn = "<br><br><b style='color:#e67e00'>&#9888; " + zfsCount + " <?tr("ZFS dataset(s) selected but ZFS deletion is off - they will be skipped. Enable it in the Danger Zone to remove them.")?></b>";
-		}
-	}
-	swal({
-		title: "<?tr("Are You Sure?")?>",
-		text: "<?tr("Are you sure you want to delete these folders? Read this carefully as there is no recovery in the event of a mistake")?><br><b><font color='red'>" + displayPaths+"</font></b>" + zfsWarn,
+	var zfs = $("#zfsEnable").is(":checked"), ticked = $(".appdata:checked"), boxes = ticked.filter(function() { return zfs || ! $(this).data("zfs"); });
+	var folders = boxes.map(function() { return $(this).val(); }).get(), kept = "<?tr("Folders marked ZFS stay until you tick the box for them.")?>";
+	if ( ! folders.length ) return acngShowRefusal(kept);
+	acngListDialog({
+		title: acngCount(folders.length, "<?tr("Delete this folder?")?>", "<?tr("Delete these %d folders?")?>"),
+		text: acngCount(folders.length, "<?tr("Only a backup can bring it back.")?>", "<?tr("Only a backup can bring them back.")?>") + ( ticked.length > boxes.length ? " " + kept : "" ) + acngTicked(boxes),
 		type: "warning",
 		html: true,
 		closeOnConfirm: false,
@@ -283,13 +305,7 @@ function deleteAppdata() {
 		showLoaderOnConfirm: true
 	}, function() {
 		swal("<?tr("Deleting Folders")?>","<?tr("Depending upon the size of the folders, this may take a few minutes")?>","info");
-		$.post(caURL,{action:'deleteAppdata',folders:folders,zfs:($('#zfsEnable').is(':checked')?'yes':'no'),csrf_token:csrf_token},function(data) {
-			// the server answers "deleted" only when every path was removed; anything else is a refusal
-			var reply = $.trim(String(data || ""));
-			if (reply === "deleted") swal("<?tr("Deleted")?>","","success");
-			else acngShowRefusal(reply);
-			loadAppdata();
-		});
+		acngDelete({action:'deleteAppdata',folders:folders,zfs:(zfs?'yes':'no')}, function() { swal("<?tr("Deleted")?>","","success"); });
 	});
 }
 
@@ -305,28 +321,23 @@ function captureDiagnostics() {
 	});
 }
 </script>
-<div class='acng-intro'><?tr("These appdata folders are not used by any currently installed Docker application or compose stack. Select the ones you want to remove.")?></div>
-<ul class='acng-bullets'>
-	<li><?tr("Reads your saved Docker templates to map each app to its appdata folder.")?></li>
-	<li><?tr("Excludes anything in use by an installed container (running or stopped) or a Compose Manager stack.")?></li>
-	<li><?tr("Handles shared folders, cache/user and trailing-slash differences, and ZFS datasets (uses zfs destroy, opt-in).")?></li>
-	<li><?tr("Stays inside your appdata share and never crosses a mount boundary.")?></li>
-	<li><?tr("Won't list folders whose template was also deleted - use the filesystem scan below for those.")?></li>
-</ul>
-<div class='acng-detected'><?tr("Appdata location")?>: <code><?=appdataCleanupNgHtml($acngAppdataLoc)?></code> <span class='acng-detected-note'><?tr("(the pool, cache and /mnt/user views of the same folder are matched automatically, so custom pools work without configuration)")?></span></div>
-<div class='acng-notice'><span class='acng-warn'>&#9888;</span> <?tr("Always confirm each folder before deleting. A misconfigured app can offer up a folder you actually want to keep, and deletion is permanent and cannot be undone.")?></div>
+<div class='acng-intro'><?tr("Lists appdata folders that look left over from apps you removed.")?> <?tr(appdataCleanupNgVmsUnknown()
+	? "The plugin checks Docker containers and Compose Manager stacks. It can't check your VMs (the VM service is off), other plugins, scripts, or stacks you took down in Portainer or Dockge."
+	: "The plugin checks Docker containers, Compose Manager stacks and VMs. It can't check other plugins, scripts, or stacks you took down in Portainer or Dockge.")?></div>
+<div class='acng-detected'><?tr("Appdata location")?>: <code><?=appdataCleanupNgHtml($acngAppdataLoc)?></code></div>
+<div class='acng-notice'><span class='acng-warn'>&#9888;</span> <?tr("Keep a folder if you may install its app again: it holds that app's settings and data. Not sure? Click browse to look inside. Only a backup can bring a deleted folder back.")?></div>
 
 <div class='acng-toolbar'>
 	<input type='button' onclick='toggleSelectAll();' value='<?tr("Select All")?>' id='selectAll'>
-	<label class='acng-fsopt'><input type='checkbox' id='fsScan' onchange='loadAppdata();'> <?tr("Also scan the filesystem for folders with no saved template (less conservative)")?></label>
-	<label class='acng-fsopt'><input type='checkbox' id='staleScan' onchange='loadAppdata();'> <?tr("Show stale templates (no installed container)")?></label>
+	<label class='acng-fsopt'><input type='checkbox' id='fsScan' onchange='loadAppdata();'> <?tr("Also list folders the plugin can't match to an app. Some may be your own files.")?></label>
+	<label class='acng-fsopt'><input type='checkbox' id='staleScan' onchange='loadAppdata();'> <?tr("Show saved settings (templates) of apps that aren't installed")?></label>
 </div>
 
 <span id='settings'></span>
 
 <div class='acng-danger'>
 	<div class='acng-danger-label'>&#9888; <?tr("Danger Zone: Appdata deletion only")?> &#8212; <?tr("permanently deletes the selected appdata folders; cannot be undone")?></div>
-	<label class='acng-zfs-opt'><input type='checkbox' id='zfsEnable'> <?tr("Allow ZFS dataset deletion (zfs destroy) for rows marked")?> <span class='acng-zfs'>ZFS</span></label>
+	<label class='acng-zfs-opt' style='display:none'><input type='checkbox' id='zfsEnable'> <?tr("Also delete folders marked ZFS, with their snapshots")?></label>
 	<input type='button' id='deleteButton' onclick='deleteAppdata();' value='<?tr("Delete Selected")?>' disabled>
 </div>
 

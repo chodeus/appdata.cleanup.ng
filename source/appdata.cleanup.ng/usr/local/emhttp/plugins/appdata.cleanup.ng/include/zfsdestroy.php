@@ -46,8 +46,10 @@ function appdataCleanupNgZfsDestroy($ds) {
     $said = appdataCleanupNgZfsRun($command,$ds);
     if ( $said === "" ) {
       appdataCleanupNgLog("zfs ".$command." ".$ds);
-      @rmdir($tree[$ds][1]);   # zfs leaves it when that mountpoint is the dataset's own setting, not inherited
-      if ( ! @file_exists($tree[$ds][1]) ) return null;
+      $folder = $tree[$ds][1]; $out = array();
+      @exec("rmdir ".appdataCleanupNgShellPath($folder)." 2>&1",$out);   # zfs leaves it when that mountpoint is the dataset's own setting, not inherited
+      if ( ! @file_exists($folder) ) return null;
+      if ( @scandir($folder) === array(".","..") ) return appdataCleanupNgNotAllGone($out);
       return array("problem"=>"The dataset is deleted, but files that were hidden under it are still in the folder","next"=>"Look inside, then delete the folder too if nothing needs them","partly"=>true);
     }
     $left = appdataCleanupNgZfsTree($ds) ?? $tree;
@@ -73,7 +75,7 @@ function appdataCleanupNgZfsObjection($ds,$tree,$live) {
   $outside = appdataCleanupNgZfsOutside($tree,$live,$folder);
   if ( $outside ) return array("problem"=>"Not destroyed: zfs destroy -r would also destroy these, which are outside this folder","next"=>"Check them with ".$list.", destroy or move them yourself, then try again","details"=>$outside);
   $others = array_diff($inside,...array_values(array_intersect_key($live,$tree)));
-  if ( $others ) return array("problem"=>"Another filesystem is mounted inside it","next"=>"Unmount or delete that first, then try again","details"=>array_values($others));
+  if ( $others ) return appdataCleanupNgMountedIn($folder,$others);
   $clones = array_diff(explode(",",implode(",",array_column($tree,3))),array_keys($tree),array("-",""));
   if ( $clones ) return array("problem"=>"Not destroyed: these were cloned from its snapshots and still need it","next"=>"For each one, run zfs promote and its name to keep it, or destroy it yourself, then try again","details"=>array_values($clones));
   $held = array_keys(array_filter($tree,function($fields) { return (int)$fields[4] > 0; }));
@@ -121,8 +123,7 @@ function appdataCleanupNgZfsSaid($said) {
 # up to three of $names as part of a sentence, and how many more there are
 function appdataCleanupNgSome($names) {
   $more = count($names) - 3;
-  $last = $more > 0 ? $more." more" : array_pop($names);
-  return implode(", ",array_slice($names,0,3)).( $names ? " and " : "" ).$last;
+  return appdataCleanupNgAnd($more > 0 ? array_merge(array_slice($names,0,3),array($more." more")) : $names);
 }
 
 # the processes that see a dataset or snapshot of $tree mounted, pid => where they see it: a container has its own view of the mounts
