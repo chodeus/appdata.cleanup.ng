@@ -2,6 +2,15 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
+## Unreleased
+
+- fix: name whole-share mounts once above the list instead of badging every folder (#36)
+- feat: browse a listed folder and preview its files without leaving the page (#37)
+- fix: never offer or delete a folder that a container, a Docker volume, a VM or Docker itself uses (#40)
+- fix: delete exactly the folder a row shows, never the target of a link or an ignored folder (#41)
+- fix: a ZFS delete blocked by an app loses nothing, and names the app (#42)
+- fix: say on the page what was checked, what a delete takes and what can't be known (#43)
+
 ## 2026.11.06
 
 - A stopped Compose stack's folders are no longer offered for deletion
