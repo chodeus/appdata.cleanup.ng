@@ -4,12 +4,16 @@ ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
 ## Unreleased
 
-- fix: name whole-share mounts once above the list instead of badging every folder (#36)
-- feat: browse a listed folder and preview its files without leaving the page (#37)
-- fix: never offer or delete a folder that a container, a Docker volume, a VM or Docker itself uses (#40)
-- fix: delete exactly the folder a row shows, never the target of a link or an ignored folder (#41)
-- fix: a ZFS delete blocked by an app loses nothing, and names the app (#42)
-- fix: say on the page what was checked, what a delete takes and what can't be known (#43)
+- Browse a listed folder and preview its files before you delete it (Joly0)
+- Apps that can open all of appdata are named once, above the list (Joly0)
+- Folders used by VMs, Docker volumes or any installed container are no longer offered
+- Links are never followed, and an ignored folder stays with everything in it
+- ZFS: if an app has the folder open, its snapshots stay and the app is named
+- Nothing is offered when Docker or a Compose stack can't be read completely
+- Apps that share one parent folder are each listed
+- Works with user shares turned off
+- The page says what it checks, what it can't, and what a delete takes
+- Deleting templates says what you lose
 
 ## 2026.11.06
 
