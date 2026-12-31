@@ -224,6 +224,11 @@ function appdataCleanupNgZfsNotMounted($path) {
   return "";
 }
 
+# "zfs $command" on the dataset $name, for the user to type: of what a name can have, only a space needs a \
+function appdataCleanupNgZfsCommand($command,$name) {
+  return "zfs ".$command." ".str_replace(" ","\\ ",$name);
+}
+
 # the dataset mounted exactly at this folder; through /mnt/user, the one mounted at it when the folder has no other copy
 function appdataCleanupNgResolveZfsDataset($path,$mountinfo="/proc/self/mountinfo") {
   $map = appdataCleanupNgZfsDatasetMap($mountinfo);

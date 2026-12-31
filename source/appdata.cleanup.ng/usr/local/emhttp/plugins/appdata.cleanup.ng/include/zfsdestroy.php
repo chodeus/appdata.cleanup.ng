@@ -47,7 +47,8 @@ function appdataCleanupNgZfsDestroy($ds) {
     if ( $said === "" ) {
       appdataCleanupNgLog("zfs ".$command." ".$ds);
       @rmdir($tree[$ds][1]);   # zfs leaves it when that mountpoint is the dataset's own setting, not inherited
-      return null;
+      if ( ! @file_exists($tree[$ds][1]) ) return null;
+      return array("problem"=>"The dataset is deleted, but files that were hidden under it are still in the folder","next"=>"Look inside, then delete the folder too if nothing needs them","partly"=>true);
     }
     $left = appdataCleanupNgZfsTree($ds) ?? $tree;
     $gone = array_keys(array_diff_key($tree,$left));
@@ -64,7 +65,7 @@ function appdataCleanupNgZfsDestroy($ds) {
 
 # what speaks against destroying $ds before anything is touched, as appdataCleanupNgZfsDestroy() gives it; null when nothing does
 function appdataCleanupNgZfsObjection($ds,$tree,$live) {
-  $list = "zfs list -t all -r ".$ds;
+  $list = appdataCleanupNgZfsCommand("list -t all -r",$ds);
   if ( $tree === null || $live === null ) return array("problem"=>"Not destroyed: what is in this ZFS dataset could not be checked","next"=>"Try again, or check it with ".$list);
   if ( strpos($ds,"/") === false ) return array("problem"=>"Not destroyed: this is a whole ZFS pool","next"=>"Destroy it yourself if you're sure nothing needs it");
   $folder = appdataCleanupNgPhysical($tree[$ds][1]);
@@ -97,7 +98,7 @@ function appdataCleanupNgZfsOutside($tree,$live,$folder) {
 # why a dataset of $tree can't be unmounted: what has something in it open, or else what zfs $said
 function appdataCleanupNgZfsBusy($tree,$said) {
   $open = array_filter(appdataCleanupNgZfsSeenBy($tree),function($places,$pid) {
-    foreach ( array_merge(array("/proc/$pid/cwd","/proc/$pid/root","/proc/$pid/exe"),glob("/proc/$pid/fd/*")) as $link ) {
+    foreach ( array_merge(array("/proc/$pid/cwd","/proc/$pid/root","/proc/$pid/exe"),glob("/proc/$pid/fd/*"),glob("/proc/$pid/map_files/*")) as $link ) {
       $at = (string)@readlink($link);
       foreach ( $places as $place ) if ( appdataCleanupNgPathUnder($at,$place) ) return true;
     }
@@ -112,7 +113,8 @@ function appdataCleanupNgZfsOpenIn($users) {
   return array("problem"=>preg_replace('/^a /',"A ",appdataCleanupNgSome($users)).( $many ? " have" : " has" )." this folder open","next"=>"Stop ".( $many ? "them" : "it" ).", then try again");
 }
 function appdataCleanupNgZfsSaid($said) {
-  return array("problem"=>"Not destroyed","next"=>"Solve what zfs says, then try again","details"=>array($said));
+  $next = strpos($said," is busy") === false ? "Solve what zfs says, then try again" : "Stop what uses it, or let it finish, then try again";
+  return array("problem"=>"Not destroyed","next"=>$next,"details"=>array($said));
 }
 
 # up to three of $names as part of a sentence, and how many more there are
@@ -126,7 +128,7 @@ function appdataCleanupNgSome($names) {
 function appdataCleanupNgZfsSeenBy($tree) {
   $views = array(); $seen = array();
   foreach ( glob("/proc/[0-9]*") as $dir ) {
-    $view = (string)@readlink($dir."/ns/mnt");
+    $view = @readlink($dir."/ns/mnt")." ".@readlink($dir."/root");   # mountinfo has only what is under the process's own root (a chroot)
     if ( ! isset($views[$view]) ) {
       $live = appdataCleanupNgZfsLiveMounts($dir."/mountinfo");
       if ( $live === null ) continue;   # it has just ended
