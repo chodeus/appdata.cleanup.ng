@@ -190,21 +190,38 @@ function appdataCleanupNgZfsAvailable() {
 function appdataCleanupNgZfsDatasetMap($mountinfo="/proc/self/mountinfo") {
   static $maps = array();
   if ( isset($maps[$mountinfo]) ) return $maps[$mountinfo];
-  $live = appdataCleanupNgZfsAvailable() ? appdataCleanupNgZfsLiveMounts($mountinfo) : null;
-  if ( $live === null ) return array();
-  $out = array(); $rc = 1;
-  @exec("zfs list -H -o name,mounted,mountpoint -t filesystem 2>/dev/null",$out,$rc);
-  if ( $rc !== 0 ) return array();
+  $live = appdataCleanupNgZfsLiveMounts($mountinfo);
+  $datasets = appdataCleanupNgZfsFilesystems();
+  if ( $live === null || $datasets === null ) return array();
   $map = array();
-  foreach ( $out as $line ) {
-    $parts = explode("\t",rtrim($line,"\n"),3);
+  foreach ( $datasets as list($name,$mounted,$mp) ) {
     # an unmounted dataset (a received replica, canmount=noauto) holds none of what is at its mountpoint
-    if ( count($parts) < 3 || $parts[1] !== "yes" ) continue;
-    $name = trim($parts[0]);
-    $mp = appdataCleanupNgPhysical($parts[2]);
-    if ( $name !== "" && in_array($mp,$live[$name] ?? array(),true) ) $map[$mp] = $name;
+    if ( $mounted === "yes" && in_array($mp,$live[$name] ?? array(),true) ) $map[$mp] = $name;
   }
   return $maps[$mountinfo] = $map;
+}
+
+# each ZFS filesystem: name, "yes" when it is mounted, and its mountpoint property; null when zfs can't list them
+function appdataCleanupNgZfsFilesystems() {
+  static $datasets = null;
+  if ( $datasets !== null || ! appdataCleanupNgZfsAvailable() ) return $datasets;
+  $out = array(); $rc = 1;
+  @exec("zfs list -H -o name,mounted,mountpoint -t filesystem 2>/dev/null",$out,$rc);
+  if ( $rc !== 0 ) return null;
+  $datasets = array();
+  foreach ( $out as $line ) {
+    $parts = explode("\t",$line,3);
+    if ( count($parts) === 3 ) $datasets[] = array($parts[0],$parts[1],appdataCleanupNgPhysical($parts[2]));
+  }
+  return $datasets;
+}
+
+# the dataset whose folder $path is while it isn't mounted: the folder shows empty, as its files are in the pool; "" when there is none
+function appdataCleanupNgZfsNotMounted($path) {
+  foreach ( appdataCleanupNgZfsFilesystems() ?? array() as list($name,$mounted,$mp) ) {
+    if ( $mounted === "no" && appdataCleanupNgViewKey($mp) === appdataCleanupNgViewKey($path) && @scandir($mp) === array(".","..") ) return $name;
+  }
+  return "";
 }
 
 # the dataset mounted exactly at this folder; through /mnt/user, the one mounted at it when the folder has no other copy
@@ -268,32 +285,6 @@ function appdataCleanupNgIsMountPoint($path) {
   return ( $d['dev'] !== $p['dev'] );
 }
 
-# destroy a dataset, auto-detecting whether -r is required (snapshots/children)
-function appdataCleanupNgZfsDestroy($dataset,$mountinfo="/proc/self/mountinfo") {
-  $ds = trim((string)$dataset);
-  if ( $ds === "" ) return array("ok"=>false,"recursive"=>false,"message"=>"missing dataset name");
-  $o = array(); $rc = 1;
-  @exec("zfs destroy -nvp ".escapeshellarg($ds)." 2>&1",$o,$rc);   # dry-run, non-recursive
-  $recursive = false;
-  if ( $rc !== 0 ) {
-    # only escalate to a recursive wipe when the dataset genuinely has dependents (children/snapshots/clones);
-    # any other dry-run failure (busy, permission, pool error) must NOT silently trigger a `-r` subtree destroy
-    $err = strtolower(implode("\n",$o));
-    if ( strpos($err,"child") !== false || strpos($err,"snapshot") !== false || strpos($err,"dependent") !== false || strpos($err,"clone") !== false ) {
-      $recursive = true;
-      # -r also destroys child datasets, but the in-use checks only covered what is mounted inside this folder
-      $outside = appdataCleanupNgZfsChildrenOutside($ds,$mountinfo);
-      if ( $outside === null ) return array("ok"=>false,"recursive"=>true,"blocked"=>"its child datasets could not be checked","message"=>"child datasets could not be checked, not escalating to -r");
-      if ( $outside ) return array("ok"=>false,"recursive"=>true,"blocked"=>"child datasets outside this folder: ".implode(", ",$outside),"outside"=>$outside,"message"=>"child datasets outside the folder: ".implode(", ",$outside));
-    } else {
-      return array("ok"=>false,"recursive"=>false,"message"=>"dry-run failed, not escalating to -r: ".trim(implode("\n",$o)));
-    }
-  }
-  $o = array(); $rc = 1;
-  @exec("zfs destroy ".($recursive ? "-r " : "").escapeshellarg($ds)." 2>&1",$o,$rc);
-  return array("ok"=>($rc===0),"recursive"=>$recursive,"message"=>trim(implode("\n",$o)));
-}
-
 # where each ZFS dataset is mounted right now (dataset => mount points), from the mount table; null when it can't be read
 function appdataCleanupNgZfsLiveMounts($mountinfo="/proc/self/mountinfo") {
   $lines = @file($mountinfo,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES);
@@ -308,34 +299,6 @@ function appdataCleanupNgZfsLiveMounts($mountinfo="/proc/self/mountinfo") {
     if ( $after[0] === "zfs" ) $live[$unescape($after[1])][] = appdataCleanupNgPhysical($unescape($before[4]));
   }
   return $live;
-}
-
-# child datasets of $ds whose data is not inside $ds's folder: volumes, unmounted, or mounted elsewhere; null when unreadable.
-# Judged by where they are mounted now, not the mountpoint property (zfs rename -u moves the property, not the mount).
-function appdataCleanupNgZfsChildrenOutside($ds,$mountinfo="/proc/self/mountinfo") {
-  $o = array(); $rc = 1;
-  @exec("zfs list -H -r -t filesystem,volume -o name,type,mounted,mountpoint ".escapeshellarg($ds)." 2>/dev/null",$o,$rc);
-  if ( $rc !== 0 ) return null;
-  $rows = array();
-  foreach ( $o as $line ) {
-    $p = explode("\t",rtrim($line,"\n"),4);
-    if ( count($p) !== 4 ) return null;   # a row we can't read may be the child that matters
-    $rows[$p[0]] = $p;
-  }
-  $live = appdataCleanupNgZfsLiveMounts($mountinfo);
-  if ( ! isset($rows[$ds]) || $live === null || count($live[$ds] ?? array()) !== 1 ) return null;
-  # physical paths, not canonical: an inherited child sits under its parent, and the /mnt/user view would equate another pool's path
-  $folder = $live[$ds][0];
-  $outside = array();
-  foreach ( $rows as $name => $p ) {
-    if ( $name === $ds ) continue;
-    $at = $live[$name] ?? array();
-    $inside = $p[1] === "filesystem" && $at && $folder !== "" && ! array_filter($at,function($m) use ($folder) { return ! appdataCleanupNgPathUnder($m,$folder); });
-    if ( $inside ) continue;
-    $where = $p[1] !== "filesystem" ? "a volume" : ( ! $at ? "not mounted" : "mounted at ".implode(", ",$at) );
-    $outside[] = $name." (".$where.")";
-  }
-  return $outside;
 }
 
 # ignore list: folders the user marks to never offer, persisted on flash keyed by canonical path
