@@ -234,7 +234,7 @@ function appdataCleanupNgZfsCommand($command,$name) {
   return "zfs ".$command." ".str_replace(" ","\\ ",$name);
 }
 
-# the dataset mounted exactly at this folder; through /mnt/user, the one mounted at it when the folder has no other copy
+# the dataset mounted exactly at this folder; through /mnt/user or /mnt/user0, the one mounted at it when the folder has no other copy
 function appdataCleanupNgResolveZfsDataset($path,$mountinfo="/proc/self/mountinfo") {
   $map = appdataCleanupNgZfsDatasetMap($mountinfo);
   if ( empty($map) ) return "";
@@ -245,6 +245,7 @@ function appdataCleanupNgResolveZfsDataset($path,$mountinfo="/proc/self/mountinf
     if ( $v !== "" && isset($map[$v]) ) return $map[$v];
   }
   foreach ( $variants as $v ) {
+    $v = appdataCleanupNgUser0AsUser($v);
     if ( strpos($v,"/mnt/user/") !== 0 ) continue;   # a pool or disk path means that place only
     $hits = array();
     foreach ( $map as $mp => $name ) if ( appdataCleanupNgViewKey($mp) === $v ) $hits[$mp] = $name;
@@ -259,8 +260,9 @@ function appdataCleanupNgNotShareMounts() {
   return array("user","user0","disks","remotes","rootsharecache","addons",".","..");
 }
 
-# where a /mnt/user folder physically is: the same path on each pool and array disk that has it; empty for any other path
+# where a /mnt/user or /mnt/user0 folder can be: the same path on each pool and array disk that has it; empty for any other path
 function appdataCleanupNgFolderCopies($userPath,$mnt="/mnt") {
+  $userPath = appdataCleanupNgUser0AsUser($userPath);
   if ( strpos($userPath,"/mnt/user/") !== 0 ) return array();
   $rest = substr($userPath,strlen("/mnt/user"));
   $copies = array();

@@ -867,6 +867,14 @@ foreach ( array("left" => "refused 1 of 1:\n/mnt/user0/appdata/left\nThe ZFS dat
   $reply = post(array("action" => "deleteAppdata", "folders" => array("/mnt/user0/appdata/$folder")), array());
   check("zfs: with appdata at /mnt/user0, a delete of $folder", $reply === $says, $reply);
 }
+$pool(array("disk1/appdata/left" => array(), "disk1/appdata/old" => array()));
+foreach ( array("backup", "user0") as $place ) put("/mnt/$place/appdata/old/data", "x");
+$reply = post(array("action" => "getOrphanAppdata", "fsscan" => "yes"), array());
+check("zfs: with appdata at /mnt/user0, only the row of a folder that is a dataset and nothing else says ZFS", strpos($reply, "title='ZFS dataset disk1/appdata/left.") !== false && strpos($reply, "title='ZFS dataset disk1/appdata/old.") === false, $reply);
+foreach ( array("left" => "deleted", "old" => "refused 1 of 1:\n/mnt/user0/appdata/old\nIt is on more than one disk, and part of it is a ZFS dataset.\n- /mnt/backup/appdata/old\n- /mnt/disk1/appdata/old (a ZFS dataset)\nWhat to do: Delete the ones you don't need yourself.") as $folder => $says ) {
+  $reply = post(array("action" => "deleteAppdata", "zfs" => "yes", "folders" => array("/mnt/user0/appdata/$folder")), array());
+  check("zfs: with appdata at /mnt/user0, a delete of the dataset $folder", $reply === $says && ( strpos($pooled(), "disk1/appdata/$folder\t") === false ) === ( $says === "deleted" ), $reply . $pooled());
+}
 
 if ( $fail ) exit(1);
 echo "stale template, folder size, scan list, delete, tree, preview and ZFS tests passed\n";
