@@ -44,11 +44,11 @@ function appdataCleanupNgContainers(&$why = null) {
   return $containers;
 }
 
-# the VMs, name => host paths in its settings; null when one can't be read, or when none is there though they are $needed
+# the VMs, name => host paths in its settings; null when they can't be read, or aren't there though they are $needed
 function appdataCleanupNgVms($needed) {
   $dir = "/etc/libvirt/qemu";   # on libvirt.img, mounted while the VM service runs: without it not there, so an empty one means no VMs
   $files = @scandir($dir);
-  if ( $files === false ) return $needed ? null : array();
+  if ( $files === false ) return ( $needed || is_dir($dir) ) ? null : array();
   $vms = array();
   foreach ( preg_grep('/\.xml$/',$files) as $file ) {
     $xml = appdataCleanupNgReadWhole($dir."/".$file);

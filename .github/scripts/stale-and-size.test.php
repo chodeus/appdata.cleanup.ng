@@ -331,6 +331,11 @@ foreach ( $shareItself as $share ) {
 $domainCfg("disable", "/mnt/user/");
 $list = scan($media, "yes");
 check("scan: a VM service that is off and keeps its VMs beside the appdata share blocks nothing", in_array("$A/left", $list, true), json_encode($list));
+mkdir($vms, 0700);
+posix_seteuid(65534);   // root can list every folder
+$refuses("the VM service is off and its folder of VMs can't be listed", str_replace("'", "&#039;", $answer), $answer);
+posix_seteuid(0);
+rmdir($vms);
 $domainCfg("disable");
 $list = scan($media, "yes");
 check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($unsaved[0], "$A/Ann's VM, v2", "$A/a, b", "$A/left", "$A/low, x=1", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
