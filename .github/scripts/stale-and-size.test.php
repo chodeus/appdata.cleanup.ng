@@ -636,7 +636,7 @@ $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/tree")),
 clearstatcache();
 check("delete: a folder goes with its links, not what they point to", $reply === "deleted" && ! file_exists("$A/tree") && @file_get_contents("/mnt/user/other/<i>/film.mkv") === "x" && is_dir("$A/treehouse"), $reply);
 
-// A folder that is a ZFS dataset goes whole or not at all. zfs is fake-zfs.php, and the plugin a copy that reads the processes and mounts beside its pool
+// Deleting a folder that is a ZFS dataset. zfs is fake-zfs.php, and the plugin a copy that reads the processes and mounts beside its pool
 unlink("$plugins/appdata.cleanup.ng");
 shell_exec("cp -r " . escapeshellarg(dirname($helpers, 2)) . " $plugins/appdata.cleanup.ng");
 foreach ( glob("$plugins/appdata.cleanup.ng/include/*.php") as $file ) put($file, str_replace('"/proc', '"/tmp/acng-pool/proc', file_get_contents($file)));

@@ -132,7 +132,7 @@ function appdataCleanupNgZfsSeenBy($tree) {
     $view = @readlink($dir."/ns/mnt")." ".@readlink($dir."/root");   # mountinfo has only what is under the process's own root (a chroot)
     if ( ! isset($views[$view]) ) {
       $live = appdataCleanupNgZfsLiveMounts($dir."/mountinfo");
-      if ( $live === null ) continue;   # it has just ended
+      if ( $live === null ) continue;   # its main thread has ended, or nothing is mounted under its root (Unraid's dhcpcd)
       $views[$view] = array_merge(array(),...array_values(array_intersect_key($live,$tree)));
     }
     if ( $views[$view] ) $seen[basename($dir)] = $views[$view];
