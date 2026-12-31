@@ -701,7 +701,7 @@ $cases = array(   // what is there => how the pool differs, what runs, and what 
   "a line of zfs's list can't be read" => array(array("$app/db" => array("mountpoint" => "/mnt/cache/appdata/app/d\tb")), array(), $unread),
 );
 $destroy = function($folder) use ($A) {
-  $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/$folder"), "zfs" => "yes"), array());
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/$folder"), "zfs" => "yes"), array());
   clearstatcache();
   return $reply;
 };
