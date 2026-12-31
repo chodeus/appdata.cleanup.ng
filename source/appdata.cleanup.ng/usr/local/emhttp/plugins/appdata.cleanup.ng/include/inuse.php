@@ -1,6 +1,6 @@
 <?PHP
 # What on this server uses which folders. What can't be read comes back as null, and then nothing may be offered or deleted.
-# The VMs of a VM service that is off can't be known: their folders aren't here, and that blocks nothing
+# The VMs of a VM service that is off can't be known: that blocks nothing, unless it keeps them right in the appdata share
 
 # why nothing is offered or deleted when Docker can't say which folders are in use
 function appdataCleanupNgDockerRefusal($running) {
@@ -44,11 +44,11 @@ function appdataCleanupNgContainers(&$why = null) {
   return $containers;
 }
 
-# the VMs, name => host paths in its settings; null when the VM service is on but they can't be read
-function appdataCleanupNgVms($serviceOn) {
+# the VMs, name => host paths in its settings; null when one can't be read, or when none is there though they are $needed
+function appdataCleanupNgVms($needed) {
   $dir = "/etc/libvirt/qemu";   # on libvirt.img, which is only mounted while the VM service runs
   $files = @scandir($dir);
-  if ( $files === false ) return $serviceOn ? null : array();
+  if ( $files === false ) return $needed ? null : array();
   $vms = array();
   foreach ( preg_grep('/\.xml$/',$files) as $file ) {
     $xml = appdataCleanupNgReadWhole($dir."/".$file);
@@ -74,11 +74,13 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $why = appdataCleanupNgSettingsRefusal("Unraid's Docker settings","where Docker keeps its storage");
   $docker = appdataCleanupNgReadSettings("/boot/config/docker.cfg");
   if ( empty($docker['DOCKER_IMAGE_FILE']) ) return null;   # Docker runs, so they name it
+  $why = appdataCleanupNgExplain("","Docker keeps its own storage right in the appdata share, so the plugin can't tell which folders are Docker's","Change where Docker keeps it in Settings, Docker, then try again");
+  if ( appdataCleanupNgIsAppdataRoot($docker['DOCKER_IMAGE_FILE']) ) return null;
   $why = appdataCleanupNgSettingsRefusal("Unraid's VM settings","which folders the VMs use");
   $service = appdataCleanupNgReadSettings("/boot/config/domain.cfg");
   if ( empty($service['SERVICE']) && is_file("/boot/config/domain.cfg") ) return null;   # no such file: the VM service was never set up
-  $vms = appdataCleanupNgVms(($service['SERVICE'] ?? "") === "enable");
-  $why = appdataCleanupNgExplain("","The VM service is on but its VMs can't be read, so the plugin can't tell which folders they use","Check Settings, VM Manager, then try again");
+  $vms = appdataCleanupNgVms(( $service['SERVICE'] ?? "" ) === "enable" || appdataCleanupNgIsAppdataRoot($service['DOMAINDIR'] ?? ""));
+  $why = appdataCleanupNgExplain("","The settings of the VMs can't be read, so the plugin can't tell which folders they use","Check in Settings, VM Manager that the VM service runs, then try again");
   if ( $vms === null ) return null;
   $users = array();
   $add = function($name,$paths,$problem,$next) use (&$users) {

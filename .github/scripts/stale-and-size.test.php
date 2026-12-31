@@ -239,7 +239,7 @@ $users = array(   // folder => what a delete of it says
   "Ann's VM, v2" => "Used by the VM Home Assistant", "shared" => "Used by the VM Home Assistant", "second" => "Used by the VM Home Assistant",
   "docker" => "Docker keeps its own storage in it", "libvirt" => "The VM service keeps its own storage in it", "domains" => "The VM service keeps its own storage in it", "isos" => "The VM service keeps its own storage in it", "drivers" => "The VM service keeps its own storage in it",
 );
-$domainCfg = function($service) use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$A/domains/\"\nMEDIADIR=\"$A/isos/\"\nVIRTIOISO=\"$A/drivers/virtio-win.iso\"\n"); };
+$domainCfg = function($service, $domains = "/mnt/user/appdata/domains/") use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$domains\"\nMEDIADIR=\"$A/isos/\"\nVIRTIOISO=\"$A/drivers/virtio-win.iso\"\n"); };
 $domainCfg("enable");
 dockerCfg($A, "$A/docker/docker.img");
 put("$vms/Home Assistant.xml", "<domain type='kvm'>\n  <source file='$A/Ann&apos;s VM, v2/haos.qcow2'/>\n  <source dir='/mnt/user/'/>\n  <qemu:arg value='local,path=$A/shared,tag=x,path=$A/second,ro'/>\n</domain>\n");
@@ -302,7 +302,18 @@ foreach ( array("docker.cfg" => "Unraid's Docker settings can't be read, so the 
   if ( $cfg === "docker.cfg" ) { unlink("/boot/config/$cfg"); $refuses("no $cfg", str_replace("'", "&#039;", $answer), $answer); }
   put("/boot/config/$cfg", $kept);
 }
-$answer = "The VM service is on but its VMs can't be read, so the plugin can't tell which folders they use.";
+// Docker's or the VMs' storage right in the appdata share: any folder there may be part of it. A running VM service names its VMs'
+$shareItself = array("$A/", "/mnt/cache/appdata/", "/mnt/user0/appdata");
+$answer = "Docker keeps its own storage right in the appdata share, so the plugin can't tell which folders are Docker's.";
+foreach ( $shareItself as $share ) {
+  dockerCfg($A, $share);
+  $refuses("Docker's storage is $share", str_replace("'", "&#039;", $answer), $answer);
+}
+dockerCfg($A, "$A/docker/docker.img");
+$domainCfg("enable", "$A/");
+$list = scan($media, "yes");
+check("scan: a VM service that runs may keep its VMs right in the appdata share", in_array("$A/left", $list, true), json_encode($list));
+$answer = "The settings of the VMs can't be read, so the plugin can't tell which folders they use.";
 foreach ( array("isn't there" => "/gone", "gives less than its size says, as after a read error," => "/sys/kernel/uevent_seqnum") as $state => $target ) {
   symlink($target, "$vms/Windows.xml");
   $refuses("a VM whose file $state can't be read", str_replace("'", "&#039;", $answer), $answer);
@@ -310,6 +321,13 @@ foreach ( array("isn't there" => "/gone", "gives less than its size says, as aft
 }
 wipe($vms);
 $refuses("the VM service is on without its VMs", str_replace("'", "&#039;", $answer), $answer);
+foreach ( $shareItself as $share ) {
+  $domainCfg("disable", $share);
+  $refuses("the VM service is off and keeps its VMs in $share", str_replace("'", "&#039;", $answer), $answer);
+}
+$domainCfg("disable", "/mnt/user/");
+$list = scan($media, "yes");
+check("scan: a VM service that is off and keeps its VMs beside the appdata share blocks nothing", in_array("$A/left", $list, true), json_encode($list));
 $domainCfg("disable");
 $list = scan($media, "yes");
 check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($unsaved[0], "$A/Ann's VM, v2", "$A/left", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));

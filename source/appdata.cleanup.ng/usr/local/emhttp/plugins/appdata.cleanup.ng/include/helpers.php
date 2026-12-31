@@ -1027,6 +1027,11 @@ function appdataCleanupNgCoversAppdataRoot($path) {
   return false;
 }
 
+# whether $path is the appdata share itself, by any of its names
+function appdataCleanupNgIsAppdataRoot($path) {
+  return (bool)array_intersect(appdataCleanupNgPathViews($path),array_map("appdataCleanupNgCanon",appdataCleanupNgAppdataRoots()));
+}
+
 # a bind host that can be mapped to a folder: no control characters, no ../
 function appdataCleanupNgTrustedHost($host) {
   return ! appdataCleanupNgHasControlChars($host) && ! preg_match('#(^|/)\.\.(/|$)#',$host);
