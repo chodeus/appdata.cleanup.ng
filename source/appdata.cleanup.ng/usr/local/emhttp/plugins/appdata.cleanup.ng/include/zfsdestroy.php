@@ -22,8 +22,8 @@ function appdataCleanupNgZfsTree($ds) {
   return $rc === 0 ? $tree : null;
 }
 
-# destroys the dataset $ds. Null when it is gone, else why not: the problem, next step and details of a refusal (see
-# appdataCleanupNgExplain), and "partly" when some of it is gone all the same
+# destroys the dataset $ds. Null when it and its folder are gone, else why not: the problem, next step and details of a
+# refusal (see appdataCleanupNgExplain), and "partly" when some of it is gone all the same
 function appdataCleanupNgZfsDestroy($ds) {
   $tree = appdataCleanupNgZfsTree($ds);
   $live = appdataCleanupNgZfsLiveMounts();
