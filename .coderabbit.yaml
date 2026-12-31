@@ -127,6 +127,11 @@ reviews:
         - Do not flag stylistic preferences that are consistent across the file
           (naming, quoting, import order, formatting, line length). Report
           correctness, security, data-loss and the classes named above.
+        - A finding in shipped code (source/) must be able to happen on a supported
+          Unraid, 6.10 to current 7.x. Say how it comes about: what the owner does
+          in Unraid's pages, in the plugin's page, with Docker or Compose, or with a
+          tool owners commonly run. A setup no owner makes (a file edited by hand, a
+          value no page offers, two actions timed to the same second) is not reported.
   tools:
     # secret scanning everywhere (caCredits/config surfaces)
     gitleaks:
