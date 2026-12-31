@@ -38,7 +38,7 @@ put("$tpl/my-Plex.xml", template("Plex", cfg("Path", "/config", "$A/plex")));
 put("$tpl/my-solo.xml", template("solo", cfg("Path", "/config", "$A/solo")));
 put("$tpl/my-multi.xml", template("multi", paths(cfg("Variable", "TZ", "UTC"), cfg("Path", "/data", "/mnt/user/media"), cfg("Path", "/cache", "$A/multi-cache"), cfg("Path", "/config", "$A/multi"))));
 put("$tpl/my-fallback.xml", template("fallback", paths(cfg("Path", "/data", "$A/first/data"), cfg("Path", "/other", "$A/second"))));
-put("$tpl/my-nopath.xml", template("nopath", paths(cfg("Variable", "TZ", "UTC"), cfg("Variable", "APPDIR", "$A/varonly"))));
+put("$tpl/my-nopath.xml", template("nopath", paths(cfg("Path", "", "$A/notarget"), cfg("Variable", "APPDIR", "$A/varonly"))));   // Unraid maps no path without a container side
 put("$tpl/my-noconfig.xml", template("noconfig", ""));
 put("$tpl/my-noname.xml", template(null, cfg("Path", "/config", "$A/noname")));
 put("$tpl/my-broken.xml", "<Container><Name>broken</Name>");
@@ -52,7 +52,7 @@ $expected = array(
   "solo" => array("$A/solo", "my-solo.xml"),
 );
 ksort($stale);
-check("stale templates: installed, nameless and broken ones left out; a /config path wins, else the first appdata path", $stale === $expected, json_encode($stale));
+check("stale templates: installed, nameless and broken ones left out; a /config path wins, else the first appdata path the app would get", $stale === $expected, json_encode($stale));
 check("stale templates: a row for each", substr_count($list = appdataCleanupNgStaleList(array("plex")), "class='staletpl'") === count($expected), $list);
 $none = appdataCleanupNgStaleList(array_merge(array("plex"), array_keys($expected)));
 check("stale templates: with every other one installed, the page doesn't claim it for the nameless and broken ones", strip_tags($none) === "No templates of removed apps found.", $none);
