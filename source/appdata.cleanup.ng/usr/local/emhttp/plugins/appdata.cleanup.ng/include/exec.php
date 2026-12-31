@@ -10,6 +10,7 @@ require_once("/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerCli
 require_once("/usr/local/emhttp/plugins/community.applications/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/inuse.php");
+require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/leftovers.php");
 
 switch ($_POST['action']) {
 
@@ -28,109 +29,15 @@ case 'getOrphanAppdata':
   $users = appdataCleanupNgFolderUsers($containers,$why);
   if ( $users === null ) {
     appdataCleanupNgLog("scan offered nothing (fail closed): ".$why,LOG_WARNING);
-    echo "<div class='acng-empty'>".nl2br(htmlspecialchars($why,ENT_QUOTES))."</div>".$staleList;
+    echo "<div class='acng-empty'>".nl2br(appdataCleanupNgHtml($why))."</div>".$staleList;
     break;
   }
+  # folders claimed by docker-compose stacks (Compose Manager), incl. 'down' stacks, are in use too
+  $composeProtected = appdataCleanupNgInUseByStacks($composeUncertain,$composeRootBound);
   $inUse = appdataCleanupNgInUse($users);
-
-  $availableVolumes = array();
-  $ownedBy = array();   # owning appdata folder (e.g. "kometa") -> app that owns it via its /config mount
-  $templateSegs = array();  # every appdata folder any template references (for the optional filesystem scan)
-	foreach ( $all_files as $xmlfile) {
-		$o = readXmlFile($xmlfile);
-		if ( !$o ) continue;
-		foreach ( appdataCleanupNgTemplateConfigs($o) as $volumeArray) {
-			if ( ! isset($volumeArray['@attributes']) ) {
-				continue;
-			}
-			if ( ($volumeArray['@attributes']['Type'] ?? "") !== "Path" )
-				continue;
-			$hostDir = (string)($volumeArray['value'] ?? "");
-			$target  = (string)($volumeArray['@attributes']['Target'] ?? "");
-			if ( $hostDir === "" || $target === "" ) continue;
-			$tplSeg = appdataCleanupNgOwnerSegment($hostDir);
-			if ( $tplSeg !== "" ) $templateSegs[$tplSeg] = true;
-			$volumeList[0] = $hostDir.":".$target;
-			if ( findAppdata($volumeList) ) {
-				$temp['Name'] = $o['Name'] ?? "";
-				$temp['HostDir'] = $hostDir;
-				$availableVolumes[$hostDir] = $temp;
-				# an app's OWN appdata is its /config mount
-				if ( appdataCleanupNgIsConfigTarget($target) ) {
-					$seg = appdataCleanupNgOwnerSegment($hostDir);
-					if ( $seg !== "" && ! isset($ownedBy[$seg]) ) $ownedBy[$seg] = $temp['Name'];
-				}
-			}
-		}
-	}
-
-  foreach ($availableVolumes as $key => $volume) {
-    if ( appdataCleanupNgUsedBy(appdataCleanupNgPathViews($volume['HostDir']),$inUse) ) unset($availableVolumes[$key]);
-  }
-
-  # drop "borrowed" folders: owned via /config by a different app than the template that surfaced them
-  foreach ($availableVolumes as $key => $volume) {
-    $seg = appdataCleanupNgOwnerSegment($volume['HostDir']);
-    if ( $seg !== "" && isset($ownedBy[$seg]) && $ownedBy[$seg] !== $volume['Name'] ) {
-      unset($availableVolumes[$key]);
-    }
-  }
-  
-  $temp = $availableVolumes;
-  foreach ($availableVolumes as $volume) {
-    $userFolder = str_replace("/mnt/cache/","/mnt/user/",$volume['HostDir']);
-    
-    if ( ! is_dir($userFolder) ) {
-      unset($temp[$volume['HostDir']]);
-    }
-		if ( $userFolder == "/" || $userFolder == "/mnt/" || $userFolder == "/mnt/user/" ) {
-			unset($temp[$volume['HostDir']]);
-		}
-  }
-  $availableVolumes = $temp;
-
-  $tempArray = $availableVolumes;
-  foreach ( $availableVolumes as $volume ) {
-    $flag = false;
-    foreach ( $availableVolumes as $testVolume ) {
-      if ( $testVolume['HostDir'] == $volume['HostDir'] ) {
-        continue; # ie: its the same index in the array;
-      }
-     $cacheFolder = str_replace("/mnt/user/","/mnt/cache/",$volume['HostDir']);
-     $userFolder = str_replace("/mnt/cache/","/mnt/user/",$volume['HostDir']);
-      if ( startswith($testVolume['HostDir'],$cacheFolder) || startsWith($testVolume['HostDir'],$userFolder) ) {
-        $flag = true;
-        break;
-      }
-    }
-    if ( $flag ) {
-      unset($tempArray[$volume['HostDir']]);
-    }
-  }
-  $availableVolumes = $tempArray;
-
-  # remove folders claimed by docker-compose stacks (Compose Manager), incl. 'down' stacks
-  $composeUncertain = array();
-  $composeRootBound = array();
-  $composeProtected = appdataCleanupNgComposeReferencedPaths($composeUncertain,$composeRootBound);
-  if ( ! empty($composeProtected) ) {
-    $composeSet = array_flip($composeProtected);
-    foreach ( $availableVolumes as $key => $volume ) {
-      foreach ( appdataCleanupNgPathViews($volume['HostDir']) as $name ) {
-        if ( appdataCleanupNgCoveredBy($name,$composeSet) ) unset($availableVolumes[$key]);
-      }
-    }
-  }
-
-  foreach ( $availableVolumes as $key => $volume ) {
-    if ( ! appdataCleanupNgPathWithinAppdata($volume['HostDir']) ) {
-      unset($availableVolumes[$key]);
-    }
-  }
-
-  foreach ( $availableVolumes as $key => $volume ) {
-    if ( appdataCleanupNgIsIgnored($volume['HostDir']) ) unset($availableVolumes[$key]);
-  }
+  $taken = $composeProtected + $inUse;
+  $named = appdataCleanupNgTemplateFolders($all_files);
+  $availableVolumes = appdataCleanupNgWithoutNested(appdataCleanupNgFree(appdataCleanupNgWithoutBorrowed($named),$taken));
 
   # opt-in: filesystem scan for template-less folders not covered by any template, container, or compose stack
   $fsOrphans = array();
@@ -138,16 +45,8 @@ case 'getOrphanAppdata':
   if ( getPost("fsscan","no") === "yes" ) {
     if ( $composeUncertain ) {
       $fsScanSkipped = appdataCleanupNgExplain("","A Docker Compose stack can't be fully read, so the scan can't tell which folders are in use","Fix or remove the stack in Compose Manager",$composeUncertain);
-    } else {
-      $coveredSegs = $templateSegs;
-      foreach ( $inUse as $u => $unused ) { $s = appdataCleanupNgOwnerSegment($u); if ( $s !== "" ) $coveredSegs[$s] = true; }
-      foreach ( $composeProtected as $p ) { $s = appdataCleanupNgOwnerSegment($p); if ( $s !== "" ) $coveredSegs[$s] = true; }
-      $fsOrphans = appdataCleanupNgFilesystemOrphans($coveredSegs);
-      foreach ( $fsOrphans as $key => $volume ) {
-        if ( appdataCleanupNgIsIgnored($volume['HostDir']) || ! appdataCleanupNgPathWithinAppdata($volume['HostDir']) ) unset($fsOrphans[$key]);
-      }
-    }
-    if ( $fsScanSkipped !== "" ) appdataCleanupNgLog("fsscan skipped (fail closed): ".$fsScanSkipped,LOG_WARNING);
+      appdataCleanupNgLog("fsscan skipped (fail closed): ".$fsScanSkipped,LOG_WARNING);
+    } else $fsOrphans = appdataCleanupNgFree(appdataCleanupNgTopFolders(),$taken + $named);
   }
 
   # log one line per scan so "nothing showed up" is diagnosable without UI noise
@@ -158,28 +57,28 @@ case 'getOrphanAppdata':
     is_dir("/var/lib/docker/tmp") ? "" : " [docker service not running]"));
 
   $renderRow = function($volume,$noTemplate=false) {
-    $sizeLabel = appdataCleanupNgFormatBytes(appdataCleanupNgFolderSizeBytes($volume['HostDir']));
-    $zfs = appdataCleanupNgResolveZfsDataset($volume['HostDir']);
+    $folder = appdataCleanupNgWholeFolder($volume['HostDir']);   # what a delete takes
+    $sizeLabel = appdataCleanupNgFormatBytes(appdataCleanupNgFolderSizeBytes($folder));
+    $zfs = appdataCleanupNgResolveZfsDataset($folder);
     $badges = "";
-    if ( $zfs !== "" ) $badges .= "<span class='acng-zfs' title='ZFS dataset: ".htmlspecialchars($zfs,ENT_QUOTES)."'>ZFS</span>";
+    if ( $zfs !== "" ) $badges .= "<span class='acng-zfs' title='ZFS dataset: ".appdataCleanupNgHtml($zfs)."'>ZFS</span>";
     if ( $noTemplate ) $badges .= "<span class='acng-notpl' title='No saved template references this folder'>no template</span>";
-    $h = htmlspecialchars($volume['HostDir'],ENT_QUOTES);
+    $posted = appdataCleanupNgUrlPath($folder);
     $zfsAttr = $zfs !== "" ? " data-zfs='1'" : "";
     return "<div class='acng-row'>"
          . "<label class='acng-rowmain'>"
-         . "<input type='checkbox' class='appdata' value='".$h."'".$zfsAttr.">"
-         . "<span class='acng-app'>".htmlspecialchars($volume['Name']).$badges."</span>"
-         . "<span class='acng-path'>".htmlspecialchars($volume['HostDir'])."</span>"
-         . "<span class='acng-size'>".htmlspecialchars($sizeLabel)."</span>"
+         . "<input type='checkbox' class='appdata' value='".$posted."'".$zfsAttr.">"
+         . "<span class='acng-app'>".appdataCleanupNgHtml($volume['Name']).$badges."</span>"
+         . "<span class='acng-path'>".appdataCleanupNgHtml($volume['HostDir'])."</span>"
+         . "<span class='acng-size'>".appdataCleanupNgHtml($sizeLabel)."</span>"
          . "</label>"
-         # the path a delete acts on: a folder on the cache pool goes through /mnt/user
-         . "<a href='#' class='acng-browse' data-path='".appdataCleanupNgUrlPath(str_replace("/mnt/cache/","/mnt/user/",$volume['HostDir']))."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
-         . "<span class='acng-ignore' data-path='".$h."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
+         . "<a href='#' class='acng-browse' data-path='".$posted."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
+         . "<span class='acng-ignore' data-path='".$posted."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
          . "</div>";
   };
 
   if ( $fsScanSkipped !== "" ) {
-    echo "<div class='acng-empty'>&#9888; ".nl2br(htmlspecialchars($fsScanSkipped))."</div>";
+    echo "<div class='acng-empty'>&#9888; ".nl2br(appdataCleanupNgHtml($fsScanSkipped))."</div>";
   }
   if ( empty($availableVolumes) && empty($fsOrphans) ) {
     echo "<div class='acng-empty'>No orphaned appdata folders found.</div>";
@@ -188,7 +87,7 @@ case 'getOrphanAppdata':
     # what can reach a whole appdata root is named here: whether it uses one of the folders can't be told
     $stacks = array_map(function($name) { return $name." (Compose stack)"; },$composeRootBound);
     $rootMounters = array_merge(appdataCleanupNgRootMounters($users),$stacks);
-    if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".htmlspecialchars(implode(", ",$rootMounters),ENT_QUOTES|ENT_SUBSTITUTE)." can reach appdata folders through a whole-share mount. Check that none of these folders is theirs.</div>";
+    if ( $rootMounters ) echo "<div class='acng-section'>&#9888; ".appdataCleanupNgHtml(implode(", ",$rootMounters))." can reach appdata folders through a whole-share mount. Check that none of these folders is theirs.</div>";
     foreach ($availableVolumes as $volume) echo $renderRow($volume);
     if ( ! empty($fsOrphans) ) {
       echo "<div class='acng-section'>&#9888; No saved template &mdash; found by filesystem scan. Verify carefully before deleting.</div>";
@@ -197,13 +96,12 @@ case 'getOrphanAppdata':
     echo "</div>";
   }
 
-  $ignored = array_keys(appdataCleanupNgIgnoreList());
+  $ignored = array_keys(appdataCleanupNgReadIgnoreList() ?? array());
   if ( ! empty($ignored) ) {
     echo "<div class='acng-ignored'><div class='acng-sub'>Ignored (never offered):</div>";
     foreach ($ignored as $ip) {
-      $h = htmlspecialchars($ip,ENT_QUOTES);
-      echo "<div class='acng-irow'><span class='acng-ipath'>".htmlspecialchars($ip)."</span>"
-         . "<span class='acng-unignore' data-path='".$h."' onclick='unignoreThis(this)'>remove</span></div>";
+      echo "<div class='acng-irow'><span class='acng-ipath'>".appdataCleanupNgHtml($ip)."</span>"
+         . "<span class='acng-unignore' data-path='".appdataCleanupNgUrlPath($ip)."' onclick='unignoreThis(this)'>remove</span></div>";
     }
     echo "</div>";
   }
@@ -212,8 +110,12 @@ case 'getOrphanAppdata':
   break;
 
 case "deleteAppdata":
-  # array param avoids the old "*"-separator collision (a folder whose name contains "*" split into two real siblings)
-  $paths = ( isset($_POST['paths']) && is_array($_POST['paths']) ) ? $_POST['paths'] : explode("*",(string)getPost("paths",""));
+  $folders = (array)($_POST['folders'] ?? array());
+  if ( ! $folders ) {   # a page from before an update sends "paths": not encoded, and not always the folder that goes
+    appdataCleanupNgLog("deleteAppdata refused: the page is from before an update",LOG_WARNING);
+    echo appdataCleanupNgExplain("","This page is out of date","Reload the page, then try again");
+    break;
+  }
   $zfsEnabled = getPost("zfs","no") === "yes";
   # if what uses folders now can't be read, refuse (fail closed) rather than trust the client's submitted paths
   $containers = appdataCleanupNgContainers($why);
@@ -224,10 +126,7 @@ case "deleteAppdata":
   }
   # The scan that produced these paths is a snapshot; a container can start before the user
   # confirms. Re-check against what uses folders now and the compose set instead of trusting it.
-  $inUseNow = appdataCleanupNgInUse($users);
-  $composeNow = array();
-  $composeUncertainDel = array();
-  foreach ( appdataCleanupNgComposeReferencedPaths($composeUncertainDel) as $cp ) $composeNow[$cp] = true;
+  $inUseNow = appdataCleanupNgInUseByStacks($composeUncertainDel) + appdataCleanupNgInUse($users);
   # fail closed: a stack that can't be fully read (see appdataCleanupNgComposeReferencedPaths) means the
   # protected set is incomplete, so we cannot prove a stopped stack is not being deleted
   if ( $composeUncertainDel ) {
@@ -237,33 +136,13 @@ case "deleteAppdata":
   }
   $refused = array();
   $partly = 0;   # folders rm got partway through: they are listed, but not counted as untouched
-  foreach ($paths as $path) {
-    $path = (string)$path;
+  foreach ($folders as $path) {
+    $path = rawurldecode((string)$path);   # from appdataCleanupNgUrlPath()
     if ( $path === "" ) { $refused[] = appdataCleanupNgExplain("(empty path)","The page sent an empty path","Reload the page and try again"); continue; }
     # a forged value must never reach syslog or the reply verbatim
     if ( appdataCleanupNgHasControlChars($path) ) { $refused[] = appdataCleanupNgExplain("(invalid path)","The page sent a path with control characters","Reload the page and try again"); continue; }
-    if ( ! appdataCleanupNgPathWithinAppdata($path) ) {
-      $refused[] = appdataCleanupNgExplain($path,"Outside the appdata share, so this plugin won't delete it","Delete it yourself if you're sure nothing needs it");
-      continue;
-    }
-    # resolve symlinks BEFORE any protection check: a link inside appdata would otherwise pass the checks
-    # under its own name while rm/zfs acts on its target, so every guard below runs on $real
-    $real = @realpath(str_replace("/mnt/cache/","/mnt/user/",$path));
-    if ( $real === false ) {
-      $refused[] = appdataCleanupNgExplain($path,"Already gone","Reload the page");
-      continue;
-    }
-    if ( ! appdataCleanupNgPathWithinAppdata($real) ) {
-      $refused[] = appdataCleanupNgExplain($path,"A link to a folder outside the appdata share, so this plugin won't delete it","Delete the link yourself if you're sure nothing needs it");
-      continue;
-    }
-    # what uses it may name the link or its target, so both names are checked
-    $names = array_unique(array_merge(appdataCleanupNgPathViews($path),appdataCleanupNgPathViews($real)));
-    $claimed = false;
-    foreach ( $names as $c ) if ( appdataCleanupNgCoveredBy($c,$composeNow) ) $claimed = true;
-    $user = appdataCleanupNgUsedBy($names,$inUseNow);
-    if ( $claimed ) { $refused[] = appdataCleanupNgExplain($path,"Used by a Compose stack","Remove the stack, or its mapping, in Compose Manager first"); continue; }
-    if ( $user )    { $refused[] = appdataCleanupNgExplain($path,$user['problem'],$user['next']); continue; }
+    $objection = appdataCleanupNgObjection($path,$inUseNow,$real);   # from here on only $real, which it checked
+    if ( $objection ) { $refused[] = appdataCleanupNgExplain($path,$objection['problem'],$objection['next']); continue; }
     # ZFS dataset: must be destroyed, never rm -rf (which empties a mounted dataset)
     $dataset = appdataCleanupNgResolveZfsDataset($real);
     if ( $dataset !== "" ) {
@@ -297,16 +176,17 @@ case "deleteAppdata":
       continue;
     }
     $rmOut = array(); $rmRc = 1;
-    exec("rm -rf ".escapeshellarg($real)." 2>&1",$rmOut,$rmRc);
+    exec("rm -rf ".appdataCleanupNgShellPath($real)." 2>&1",$rmOut,$rmRc);
     if ( $rmRc !== 0 || @file_exists($real) ) {
       # rm names the blocker (busy, permission); one clean line, since it can echo hostile file names
       $partly++;
+      @unlink(appdataCleanupNgSizeCacheFile());   # the sizes in it are from before
       $refused[] = appdataCleanupNgExplain($path,"Not fully deleted","A file may be in use or read-only. Check the System Log, then try again",array_slice($rmOut,0,3));
     }
   }
   if ( ! empty($refused) ) {
     appdataCleanupNgLog("refused/failed delete: ".implode(", ",$refused),LOG_WARNING);
-    echo "refused ".(count($refused)-$partly)." of ".count($paths).":\n".implode("\n\n",$refused);
+    echo "refused ".(count($refused)-$partly)." of ".count($folders).":\n".implode("\n\n",$refused);
     break;
   }
   echo "deleted";
@@ -315,9 +195,8 @@ case "deleteAppdata":
 case "peekFile":
   $peek = appdataCleanupNgPeek(rawurldecode((string)($_POST['path'] ?? "")));
   if ( $peek === null ) { echo "<div class='acng-peekinfo'>This file can't be shown.</div>"; break; }
-  echo "<div class='acng-peekinfo'><span>".str_replace(" - ","</span> - <span>",htmlspecialchars($peek['info']))."</span></div>";   # a narrow screen wraps between the facts, not inside the date
-  # ENT_SUBSTITUTE: text cut mid-character or not UTF-8 must not come out blank; the newline after <pre> is one HTML drops
-  if ( $peek['text'] !== null ) echo "<pre>\n".htmlspecialchars($peek['text'],ENT_QUOTES|ENT_SUBSTITUTE)."</pre>";
+  echo "<div class='acng-peekinfo'><span>".str_replace(" - ","</span> - <span>",appdataCleanupNgHtml($peek['info']))."</span></div>";   # a narrow screen wraps between the facts, not inside the date
+  if ( $peek['text'] !== null ) echo "<pre>\n".appdataCleanupNgHtml($peek['text'])."</pre>";   # HTML drops the newline after <pre>
   break;
 
 case "captureDiagnostics":
@@ -325,11 +204,11 @@ case "captureDiagnostics":
   break;
 
 case "ignorePath":
-  echo appdataCleanupNgAddIgnore(getPost("path","")) ? "ok" : "failed";
+  echo appdataCleanupNgAddIgnore(rawurldecode((string)($_POST['path'] ?? ""))) ? "ok" : "failed";
   break;
 
 case "unignorePath":
-  echo appdataCleanupNgRemoveIgnore(getPost("path","")) ? "ok" : "failed";
+  echo appdataCleanupNgRemoveIgnore(rawurldecode((string)($_POST['path'] ?? ""))) ? "ok" : "failed";
   break;
 
 case "deleteTemplates":

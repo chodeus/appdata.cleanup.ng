@@ -1,5 +1,6 @@
 <?PHP
-# What on this server uses which folders. What can't be read comes back as null, and then nothing may be offered or deleted.
+# What on this server uses which folders, and which the user wants left alone. What can't be read comes back as null, and then
+# nothing may be offered or deleted; for Compose stacks see appdataCleanupNgInUseByStacks().
 # While the VM service is off its VMs can't be known. That alone blocks nothing, unless it keeps them right in the appdata share
 
 # why nothing is offered or deleted when Docker can't say which folders are in use
@@ -68,6 +69,9 @@ function appdataCleanupNgVms($needed) {
 # everything that uses folders: its name on the page, its host paths, and the problem and next step a refusal of one gives
 # (see appdataCleanupNgExplain); null, with $why for the user, when some of it can't be read
 function appdataCleanupNgFolderUsers($containers,&$why = null) {
+  $why = appdataCleanupNgSettingsRefusal("The ignore list","which folders to leave alone");
+  $ignored = appdataCleanupNgReadIgnoreList();
+  if ( $ignored === null ) return null;
   $why = appdataCleanupNgDockerRefusal(true);
   $volumes = appdataCleanupNgDockerGet("/volumes");
   if ( $volumes === null || ! array_key_exists("Volumes",$volumes) ) return null;
@@ -104,13 +108,16 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   $add("Docker",array($docker['DOCKER_IMAGE_FILE']),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
   $places = array($service['IMAGE_FILE'] ?? "",$service['DOMAINDIR'] ?? "",$service['MEDIADIR'] ?? "",$service['VIRTIOISO'] ?? "");
   $add("VM service",$places,"The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
+  foreach ( array_keys($ignored) as $path ) $add("The ignore list",array($path),$path." is on the ignore list","Take it off that list first, if nothing needs it");
   return $users;
 }
 
-# names of the $users with a path that covers a whole appdata root, so they can reach every folder
+# names of the $users with a path that covers a whole appdata root, so they can reach every folder; the ignore list reaches none
 function appdataCleanupNgRootMounters($users) {
   $names = array();
-  foreach ( $users as $user ) if ( array_filter($user['paths'],"appdataCleanupNgCoversAppdataRoot") ) $names[] = $user['name'];
+  foreach ( $users as $user ) {
+    if ( $user['name'] !== "The ignore list" && array_filter($user['paths'],"appdataCleanupNgCoversAppdataRoot") ) $names[] = $user['name'];
+  }
   return $names;
 }
 
@@ -127,6 +134,13 @@ function appdataCleanupNgInUse($users) {
     }
   }
   return $inUse;
+}
+
+# the folders Compose Manager's stacks use, also stopped ones, the way appdataCleanupNgInUse() gives them. $uncertain names
+# the stacks that can't be read: then nothing may be deleted, and the extra scan may offer nothing
+function appdataCleanupNgInUseByStacks(&$uncertain = null,&$rootBound = null) {
+  $stack = array("problem"=>"Used by a Compose stack","next"=>"Remove the stack, or its mapping, in Compose Manager first");
+  return array_fill_keys(appdataCleanupNgComposeReferencedPaths($uncertain,$rootBound),$stack);
 }
 
 # the user of a folder, by any of its $names: it uses something in the folder, or something the folder is in; null when there is none

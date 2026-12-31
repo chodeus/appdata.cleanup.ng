@@ -22,31 +22,6 @@ if ( ! function_exists("my_parse_ini_string") ) {
   }
 }
 
-##############################################################
-#                                                            #
-# Searches an array of docker mappings (host:container path) #
-# for a container mapping of /config and returns the host    #
-# path                                                       #
-#                                                            #
-##############################################################
-
-function findAppdata($volumes) {
-  $path = false;
-  if ( is_array($volumes) ) {
-    foreach ($volumes as $volume) {
-      $temp = explode(":",(string)$volume);
-      if ( count($temp) < 2 ) continue;
-      # a /config mount, or any host path inside the appdata share on ANY pool/disk
-      # (container targets are case-sensitive, so the target is passed through unchanged)
-      if ( appdataCleanupNgIsConfigTarget($temp[1]) || appdataCleanupNgPathWithinAppdata($temp[0]) ) {
-        $path = $temp[0];
-        break;
-      }
-    }
-  }
-  return $path;
-}
-
 # a file's text; false when it can't be read whole: after a read error PHP gives the part it got, not false
 function appdataCleanupNgReadWhole($file) {
   $text = @file_get_contents($file);
@@ -64,12 +39,6 @@ function appdataCleanupNgReadSettings($file) {
 # true when $inner is $outer itself or sits underneath it.
 function appdataCleanupNgPathUnder($inner,$outer) {
   return ( $inner === $outer || strpos($inner."/",$outer."/") === 0 );
-}
-
-# true when $path is at or below any key of $roots
-function appdataCleanupNgCoveredBy($path,$roots) {
-  foreach ( $roots as $r => $unused ) if ( appdataCleanupNgPathUnder($path,$r) ) return true;
-  return false;
 }
 
 # /mnt/user0 is the shares without their pools: the same path through /mnt/user, any other path as it is
@@ -172,9 +141,24 @@ function appdataCleanupNgViewKey($path) {
   return $p;
 }
 
-function appdataCleanupNgOwnerSegment($path) {
-  $folder = appdataCleanupNgAppdataFolderOf($path);
-  return $folder === "" ? "" : basename($folder);
+# the folder to offer for $path: for one on the cache pool its name through /mnt/user, which has every disk's part of it,
+# unless it isn't there, or that pool is left out of the user shares: /mnt/user may then hold another folder of that name
+function appdataCleanupNgWholeFolder($path) {
+  $whole = preg_replace('#^/mnt/cache/#','/mnt/user/',(string)$path);
+  if ( $whole === (string)$path || ! is_dir($whole) ) return (string)$path;
+  $pools = @parse_ini_file("/usr/local/emhttp/state/disks.ini",true);
+  return ( $pools['cache']['shareEnabled'] ?? "" ) === "no" ? (string)$path : $whole;
+}
+
+# true when $path, or a folder above it, is a link. The appdata share itself may be one (Unraid's exclusive shares)
+function appdataCleanupNgIsLinked($path) {
+  for ( $p = appdataCleanupNgPhysical($path); appdataCleanupNgPathWithinAppdata($p); $p = dirname($p) ) if ( is_link($p) ) return true;
+  return false;
+}
+
+# a path for a shell command. escapeshellarg() drops the bytes of a name that aren't UTF-8, so rm would take another folder
+function appdataCleanupNgShellPath($path) {
+  return "'".str_replace("'","'\\''",(string)$path)."'";
 }
 
 # the appdata folder (<root>/<first segment>) a path lies in, canonical; "" when it is outside every root or is a root
@@ -359,29 +343,18 @@ function appdataCleanupNgIgnoreFile() {
   return "/boot/config/plugins/appdata.cleanup.ng/ignore.list";
 }
 
-function appdataCleanupNgIgnoreList() {
-  static $list = null;
-  if ( $list === null ) $list = appdataCleanupNgReadIgnoreList() ?? array();
-  return $list;
-}
-
 # null when the list is there but can't be read, so a change never writes an empty list over it
 function appdataCleanupNgReadIgnoreList() {
   $list = array();
   $f = appdataCleanupNgIgnoreFile();
   if ( ! is_file($f) ) return $list;
-  $lines = @file($f,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES);
+  $lines = appdataCleanupNgReadWhole($f);
   if ( $lines === false ) return null;
-  foreach ( $lines as $line ) {
+  foreach ( explode("\n",$lines) as $line ) {
     $c = appdataCleanupNgCanon($line);
     if ( $c !== "" ) $list[$c] = true;
   }
   return $list;
-}
-
-function appdataCleanupNgIsIgnored($path) {
-  $list = appdataCleanupNgIgnoreList();
-  return isset($list[appdataCleanupNgCanon($path)]);
 }
 
 # one change at a time, read fresh under the lock, and written whole: a crash leaves the old list or the new one
@@ -417,36 +390,19 @@ function appdataCleanupNgRemoveIgnore($path) {
   return appdataCleanupNgUpdateIgnoreList(function(&$list) use ($c) { unset($list[$c]); });
 }
 
-# opt-in scan: top-level appdata folders not accounted for by any template, container, or compose stack (less conservative than template-only)
-function appdataCleanupNgFilesystemOrphans($coveredSegs) {
-  $found = array();
-  $seen = array();
-  foreach ( appdataCleanupNgAppdataRoots() as $root ) {
-    if ( ! is_dir($root) ) continue;
-    foreach ( (array)@scandir($root) as $e ) {
-      if ( $e === "." || $e === ".." || ( isset($e[0]) && $e[0] === "." ) ) continue;
-      $path = $root."/".$e;
-      if ( ! is_dir($path) ) continue;
-      if ( isset($coveredSegs[$e]) ) continue;            # a template/container/compose owns this folder
-      $key = appdataCleanupNgCanon($path);
-      if ( isset($seen[$key]) ) continue;                 # dedupe cache/user views of the same folder
-      $seen[$key] = true;
-      $found[$path] = array("Name"=>$e,"HostDir"=>$path,"NoTemplate"=>true);
-    }
-  }
-  return $found;
-}
-
 # a "stale" template is a saved Docker template whose container is no longer installed; deleting it removes the saved config only, hard-confined to templates-user/*.xml
 function appdataCleanupNgTemplateDir() {
   return "/boot/config/plugins/dockerMan/templates-user";
 }
 
-# a template <Config> that is a path under appdata: [appdata folder, host path, is it /config]; null otherwise
+# a template <Config> that maps a path under appdata: [host path, is it /config]; null otherwise
 function appdataCleanupNgTemplatePath($v) {
-  if ( ! is_array($v) || ! isset($v['@attributes']) || ( $v['@attributes']['Type'] ?? '' ) !== "Path" ) return null;
-  $s = appdataCleanupNgOwnerSegment($v['value'] ?? '');
-  return $s === "" ? null : array($s,$v['value'],appdataCleanupNgIsConfigTarget($v['@attributes']['Target'] ?? ''));
+  $attributes = is_array($v) ? $v['@attributes'] ?? array() : array();
+  $target = (string)($attributes['Target'] ?? "");
+  $host = (string)($v['value'] ?? "");
+  if ( $host === "" ) $host = (string)($attributes['Default'] ?? "");   # what Unraid maps for one left blank
+  if ( ( $attributes['Type'] ?? "" ) !== "Path" || $target === "" || ! appdataCleanupNgPathWithinAppdata($host) ) return null;
+  return array($host,appdataCleanupNgIsConfigTarget($target));
 }
 
 # a template's <Config> entries as a list: one <Config> arrives as a record rather than a list
@@ -455,14 +411,13 @@ function appdataCleanupNgTemplateConfigs($o) {
   return ( $cfgs && ! isset($cfgs[0]) ) ? array($cfgs) : $cfgs;
 }
 
-# [appdata folder, host path] a template uses: its /config path, else its first path under appdata; ["",""] when none
+# the appdata path a template uses: its /config path, else its first path under appdata; "" when none
 function appdataCleanupNgTemplateAppdata($o) {
-  $first = array("","");
+  $first = "";
   foreach ( appdataCleanupNgTemplateConfigs($o) as $v ) {
-    $path = appdataCleanupNgTemplatePath($v);
-    if ( $path === null ) continue;
-    if ( $path[2] ) return array($path[0],$path[1]);
-    if ( $first[0] === "" ) $first = array($path[0],$path[1]);
+    list($path,$own) = appdataCleanupNgTemplatePath($v) ?? array("",false);
+    if ( $own ) return $path;
+    if ( $first === "" ) $first = $path;
   }
   return $first;
 }
@@ -476,8 +431,7 @@ function appdataCleanupNgStaleTemplates($installedNames) {
     if ( ! $o || empty($o['Name']) ) continue;
     $name = (string)$o['Name'];
     if ( isset($inst[strtolower(trim($name))]) ) continue;   # container installed -> not stale
-    list($seg,$appdata) = appdataCleanupNgTemplateAppdata($o);
-    $stale[] = array("name"=>$name,"file"=>$f,"seg"=>$seg,"appdata"=>$appdata);
+    $stale[] = array("name"=>$name,"file"=>$f,"appdata"=>appdataCleanupNgTemplateAppdata($o));
   }
   return $stale;
 }
@@ -488,12 +442,12 @@ function appdataCleanupNgStaleList($installedNames) {
   if ( empty($stale) ) return "<div class='acng-templates'><div class='acng-sub'>Stale templates: none found.</div></div>";
   $rows = "";
   foreach ( $stale as $t ) {
-    $exists = $t['appdata'] !== "" && is_dir(str_replace("/mnt/cache/","/mnt/user/",$t['appdata']));
-    $h = htmlspecialchars($t['file'],ENT_QUOTES);
+    $exists = $t['appdata'] !== "" && is_dir(appdataCleanupNgWholeFolder($t['appdata']));
+    $h = appdataCleanupNgHtml($t['file']);
     $rows .= "<div class='acng-irow'><label class='acng-rowmain'>"
        . "<input type='checkbox' class='staletpl' value='".$h."'>"
-       . "<span class='acng-tname'>".htmlspecialchars($t['name'])."</span>"
-       . "<span class='acng-ipath'>".htmlspecialchars(basename($t['file'])).($exists ? " &middot; appdata still present" : "")."</span>"
+       . "<span class='acng-tname'>".appdataCleanupNgHtml($t['name'])."</span>"
+       . "<span class='acng-ipath'>".appdataCleanupNgHtml(basename($t['file'])).($exists ? " &middot; appdata still present" : "")."</span>"
        . "</label></div>";
   }
   return "<div class='acng-templates'><div class='acng-sub'>&#9888; Stale templates (no installed container) &mdash; deleting removes the saved container config only:</div>"
@@ -599,20 +553,19 @@ function appdataCleanupNgWriteSizeCache($cacheFile,$real,$entry) {
   @flock($lock,LOCK_UN);
   @fclose($lock);
 }
-# du -sb, cached keyed by mtime so repeat scans don't re-walk unchanged folders
+# du -sb, kept for an hour while the folder's own date stays the same: a scan that outlasts the page's wait (640 s) has them for the next one
 function appdataCleanupNgFolderSizeBytes($path) {
   $real = @realpath($path);
   if ( $real === false || ! is_dir($real) ) return -1;
   $cacheFile = appdataCleanupNgSizeCacheFile();
   $cache = appdataCleanupNgReadSizeCache($cacheFile);
   $mtime = @filemtime($real);
-  if ( isset($cache[$real]) && is_array($cache[$real]) && (int)$cache[$real][0] === (int)$mtime ) {
-    return (int)$cache[$real][1];
-  }
+  $kept = isset($cache[$real]) && is_array($cache[$real]) ? $cache[$real] : array(-1,-1);
+  if ( (int)$kept[0] === (int)$mtime && abs(time()-(int)($kept[2] ?? 0)) < 3600 ) return (int)$kept[1];
   $out = array(); $rc = 1;
-  @exec("du -sb ".escapeshellarg($real)." 2>/dev/null",$out,$rc);
+  @exec("du -sb ".appdataCleanupNgShellPath($real)." 2>/dev/null",$out,$rc);
   $bytes = ( $rc === 0 && ! empty($out) ) ? (int)strtok(trim($out[0]),"\t ") : -1;
-  if ( $bytes >= 0 && $cacheFile !== "" ) appdataCleanupNgWriteSizeCache($cacheFile,$real,array((int)$mtime,$bytes));
+  if ( $bytes >= 0 && $cacheFile !== "" ) appdataCleanupNgWriteSizeCache($cacheFile,$real,array((int)$mtime,$bytes,time()));
   return $bytes;
 }
 
@@ -627,6 +580,11 @@ function appdataCleanupNgFormatBytes($bytes) {
 # a path as the page holds it and sends it back, safe in an attribute; a name that isn't UTF-8 wouldn't survive the browser as it is
 function appdataCleanupNgUrlPath($path) {
   return str_replace("%2F","/",rawurlencode($path));
+}
+
+# text for the page: without ENT_SUBSTITUTE a text that isn't UTF-8, or was cut inside a character, comes out empty
+function appdataCleanupNgHtml($text) {
+  return htmlspecialchars((string)$text,ENT_QUOTES|ENT_SUBSTITUTE);
 }
 
 # one level of the tree under a row: what a delete would remove, so a link that leads out of the row's folder doesn't open.
@@ -656,13 +614,12 @@ function appdataCleanupNgTreeHolds($top,$real) {
 
 # an entry's name, as a link that opens it; one that leads out of the row's folder doesn't open, and says what stays
 function appdataCleanupNgTreeItem($top,$dir,$name,$path) {
-  $html = function($text) { return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE); };
   $at = $dir."/".$name;
   $folder = is_dir($at);
   $target = is_link($at) && ( $folder || is_file($at) ) ? @realpath($at) : false;
-  if ( $target === false || appdataCleanupNgTreeHolds($top,$target) ) return "<a href='#' rel='".appdataCleanupNgUrlPath(rtrim($path,"/")."/".$name).( $folder ? "/" : "" )."'>".$html($name)."</a>";
-  $stays = $folder ? "the files in ".$html($target)." stay" : $html($target)." stays";
-  return "<span class='acng-link'>".$html($name)." <span>(a link: ".$stays.")</span></span>";
+  if ( $target === false || appdataCleanupNgTreeHolds($top,$target) ) return "<a href='#' rel='".appdataCleanupNgUrlPath(rtrim($path,"/")."/".$name).( $folder ? "/" : "" )."'>".appdataCleanupNgHtml($name)."</a>";
+  $stays = appdataCleanupNgHtml($folder ? "the files in ".$target." stay" : $target." stays");
+  return "<span class='acng-link'>".appdataCleanupNgHtml($name)." <span>(a link: ".$stays.")</span></span>";
 }
 
 # the start of a file inside appdata, for the folder tree: ['info' => one line about it, 'text' => its first 64 KiB, null for

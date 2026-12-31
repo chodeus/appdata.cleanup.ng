@@ -2,7 +2,8 @@
 // Compose protection and the ignore list through the real helpers, on the real paths they read.
 // It writes /boot/config and /mnt/user/appdata, so it runs only in a throwaway container: docker run ... php:8.2-cli
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/cache", "/mnt/disk1", "/tmp/acng-cwd", "/var/log/plugins"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/mnt/user", "/mnt/cache", "/mnt/disk1", "/tmp/acng-bin", "/tmp/acng-cwd", "/var/log/plugins"));
+acngTestFakeCommands();
 $helpers = $argv[1] ?? __DIR__ . "/../../source/appdata.cleanup.ng/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php";
 require $helpers;
 require dirname($helpers) . "/inuse.php";
@@ -261,7 +262,6 @@ wipe(dirname($ignore));
 check("ignore: add", appdataCleanupNgAddIgnore("$appdata/one") && appdataCleanupNgAddIgnore("$appdata/two"));
 check("ignore: both kept", file($ignore, FILE_IGNORE_NEW_LINES) === array("$appdata/one", "$appdata/two"), file_get_contents($ignore));
 check("ignore: remove", appdataCleanupNgRemoveIgnore("$appdata/one") && file($ignore, FILE_IGNORE_NEW_LINES) === array("$appdata/two"));
-appdataCleanupNgIgnoreList();   // cache it, then change the file behind it
 file_put_contents($ignore, "$appdata/two\n$appdata/outside-edit\n");
 $before = fileinode($ignore);
 appdataCleanupNgAddIgnore("$appdata/three");

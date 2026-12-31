@@ -2,7 +2,7 @@
 // Stale templates, folder sizes, the scan's list, what a delete refuses, the folder tree and a file's preview. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/dev/log", "/etc/libvirt", "/mnt/user", "/mnt/user0", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/dev/log", "/etc/libvirt", "/mnt/user", "/mnt/user0", "/mnt/cache", "/mnt/disks", "/mnt/tank", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -15,19 +15,22 @@ function check($name, $ok, $detail = "") {
   if ( ! $ok ) { $fail++; echo "FAIL: $name $detail\n"; }
 }
 function put($path, $body) { @mkdir(dirname($path), 0755, true); file_put_contents($path, $body); }
-function wipe($dir) { if ( is_dir($dir) || is_link($dir) ) exec("rm -rf " . escapeshellarg($dir)); }
+function wipe($dir) { if ( is_dir($dir) || is_link($dir) ) proc_close(proc_open(array("rm", "-rf", $dir), array(), $pipes)); }   // no shell: escapeshellarg() drops bytes that aren't UTF-8
 function paths(...$configs) { return implode("", $configs); }
 function cfg($type, $target, $value) { return "  <Config Name=\"x\" Target=\"$target\" Default=\"\" Mode=\"rw\" Description=\"\" Type=\"$type\" Display=\"always\" Required=\"false\" Mask=\"false\">$value</Config>\n"; }
 function template($name, $configs) { return "<?xml version=\"1.0\"?>\n<Container version=\"2\">\n" . ( $name === null ? "" : "  <Name>$name</Name>\n" ) . "  <Repository>x/y</Repository>\n$configs</Container>\n"; }
+function logged($do) {   // the line $do sends to the system log
+  $syslog = stream_socket_server("udg:///dev/log", $errno, $error, STREAM_SERVER_BIND);
+  $do();
+  stream_set_blocking($syslog, false);
+  $line = (string)stream_socket_recvfrom($syslog, 65535);
+  fclose($syslog); unlink("/dev/log");
+  return $line;
+}
 
 $tpl = "/boot/config/plugins/dockerMan/templates-user";
 $A = "/mnt/user/appdata";
-// no datasets and no compose CLI: the real commands are never asked
-foreach ( array("zfs" => 0, "docker" => 1, "docker-compose" => 1) as $command => $exit ) {
-  put("/tmp/acng-bin/$command", "#!/bin/sh\nexit $exit\n");
-  chmod("/tmp/acng-bin/$command", 0755);
-}
-putenv("PATH=/tmp/acng-bin:" . getenv("PATH"));
+acngTestFakeCommands();
 
 // Stale templates: one per template whose container isn't installed, with the appdata folder it would use
 wipe($tpl);
@@ -40,13 +43,13 @@ put("$tpl/my-noconfig.xml", template("noconfig", ""));
 put("$tpl/my-noname.xml", template(null, cfg("Path", "/config", "$A/noname")));
 put("$tpl/my-broken.xml", "<Container><Name>broken</Name>");
 $stale = array();
-foreach ( appdataCleanupNgStaleTemplates(array(" plex ")) as $t ) $stale[$t['name']] = array($t['seg'], $t['appdata'], basename($t['file']));
+foreach ( appdataCleanupNgStaleTemplates(array(" plex ")) as $t ) $stale[$t['name']] = array($t['appdata'], basename($t['file']));
 $expected = array(
-  "fallback" => array("first", "$A/first/data", "my-fallback.xml"),
-  "multi" => array("multi", "$A/multi", "my-multi.xml"),
-  "noconfig" => array("", "", "my-noconfig.xml"),
-  "nopath" => array("", "", "my-nopath.xml"),
-  "solo" => array("solo", "$A/solo", "my-solo.xml"),
+  "fallback" => array("$A/first/data", "my-fallback.xml"),
+  "multi" => array("$A/multi", "my-multi.xml"),
+  "noconfig" => array("", "my-noconfig.xml"),
+  "nopath" => array("", "my-nopath.xml"),
+  "solo" => array("$A/solo", "my-solo.xml"),
 );
 ksort($stale);
 check("stale templates: installed, nameless and broken ones left out; a /config path wins, else the first appdata path", $stale === $expected, json_encode($stale));
@@ -54,7 +57,7 @@ $none = appdataCleanupNgStaleList(array_merge(array("plex"), array_keys($expecte
 check("stale templates: with every other one installed, the page doesn't claim it for the nameless and broken ones", strip_tags($none) === "Stale templates: none found.", $none);
 check("stale templates: a single <Config> arrives as a record", isset(readXmlFile("$tpl/my-solo.xml")['Config']['@attributes']));
 
-// Folder sizes: du's figure, cached by mtime in a private file that a planted link can't redirect
+// Folder sizes: du's figure, kept for an hour by mtime in a private file that a planted link can't redirect
 $cacheDir = "/var/lib/appdata.cleanup.ng";
 $cache = "$cacheDir/sizecache.json";
 wipe($cacheDir); wipe("$A/sized");
@@ -65,17 +68,21 @@ check("size: a file is -1", appdataCleanupNgFolderSizeBytes("$A/sized/blob") ===
 $bytes = appdataCleanupNgFolderSizeBytes("$A/sized");
 check("size: du's figure", $bytes === $du && $bytes >= 5000, "$bytes vs $du");
 $mtime = filemtime("$A/sized");
-check("size: cached in a private file", is_file($cache) && (fileperms($cache) & 0777) === 0600 && json_decode(file_get_contents($cache), true) === array("$A/sized" => array($mtime, $du)), @file_get_contents($cache));
-file_put_contents($cache, json_encode(array("$A/sized" => array($mtime, 123))));
-check("size: the cached figure is used while the mtime matches", appdataCleanupNgFolderSizeBytes("$A/sized") === 123);
+check("size: cached in a private file", is_file($cache) && (fileperms($cache) & 0777) === 0600 && array_slice(json_decode(file_get_contents($cache), true)["$A/sized"], 0, 2) === array($mtime, $du), @file_get_contents($cache));
+foreach ( array("measured 50 minutes ago is used" => array($mtime, 123, time() - 3000), "over an hour old is not" => array($mtime, 456, time() - 3700), "from before the clock went back is not" => array($mtime, 654, time() + 7200), "without its time is not" => array($mtime, 789)) as $what => $entry ) {
+  file_put_contents($cache, json_encode(array("$A/sized" => $entry)));
+  $bytes = appdataCleanupNgFolderSizeBytes("$A/sized");
+  check("size: a kept figure $what", $bytes === ( $entry[1] === 123 ? 123 : $du ), $bytes);
+}
+file_put_contents($cache, json_encode(array("$A/sized" => array($mtime, 123, time()))));
 touch("$A/sized", $mtime + 60);
 check("size: a changed mtime measures again", appdataCleanupNgFolderSizeBytes("$A/sized") === $du);
-check("size: and caches the new figure", json_decode(file_get_contents($cache), true)["$A/sized"] === array($mtime + 60, $du), file_get_contents($cache));
+check("size: and caches the new figure", array_slice(json_decode(file_get_contents($cache), true)["$A/sized"], 0, 2) === array($mtime + 60, $du), file_get_contents($cache));
 symlink("$A/sized", "$A/sizedlink");
 appdataCleanupNgFolderSizeBytes("$A/sizedlink");
 check("size: keyed by the real path", array_keys(json_decode(file_get_contents($cache), true)) === array("$A/sized"), file_get_contents($cache));
 unlink($cache);
-file_put_contents("/tmp/victim.json", json_encode(array("$A/sized" => array($mtime + 60, 999))));
+file_put_contents("/tmp/victim.json", json_encode(array("$A/sized" => array($mtime + 60, 999, time()))));
 symlink("/tmp/victim.json", $cache);
 check("size: a planted link is not read", appdataCleanupNgFolderSizeBytes("$A/sized") === $du);
 check("size: nor written through", json_decode(file_get_contents("/tmp/victim.json"), true)["$A/sized"][1] === 999 && ! is_link($cache) && is_file($cache));
@@ -183,7 +190,7 @@ symlink("$A/old", "$A/media/link");   // on a pool only: the mover can take a li
 $list = scan($media + array("app" => "/mnt/user0/appdata/media/link:/config"), "yes");
 unlink("$A/media/link");
 check("scan: nor one a container reaches through a link the array no longer holds", $list === $unsaved, json_encode($list));
-$delete = array("action" => "deleteAppdata", "paths" => array("$A/old"));
+$delete = array("action" => "deleteAppdata", "folders" => array("$A/old"));
 $reply = post($delete, $array);
 check("delete: a folder a container maps through /mnt/user0 is refused", is_file("$A/old/live.db") && strpos($reply, "Mapped into an installed container") !== false, $reply);
 $reply = post($delete, $media);
@@ -225,7 +232,7 @@ foreach ( array($A, "/mnt/cache/appdata") as $view ) {
     $binds = array("backup" => "$view/media:/media:ro") + ( $by === "container" ? array("app" => "$view/old:/config") : array() );
     $list = scan($binds);
     check("scan: with appdata at /mnt/user0, a folder a $by uses through $view is not offered, nor one inside a container's folder there", $list === array("/mnt/user0/appdata/left"), json_encode($list));
-    $reply = post(array("action" => "deleteAppdata", "paths" => array($old)), $binds);
+    $reply = post(array("action" => "deleteAppdata", "folders" => array($old)), $binds);
     check("delete: with appdata at /mnt/user0, a folder a $by uses through $view is refused", is_file("$old/live.db") && strpos($reply, $reason) !== false, $reply);
   }
 }
@@ -256,15 +263,11 @@ foreach ( array_merge(array_keys($users), array("left")) as $i => $folder ) {
 $list = scan($media);
 check("scan: of the folders templates name, only the one nothing uses is offered, and a VM that shares all of /mnt/user is named", $list === array($reach("Home Assistant (VM)"), "$A/left"), json_encode($list));
 wipe($tpl);
-$syslog = stream_socket_server("udg:///dev/log", $errno, $error, STREAM_SERVER_BIND);
-$list = scan($media, "yes");
-stream_set_blocking($syslog, false);
-$line = (string)stream_socket_recvfrom($syslog, 65535);
-fclose($syslog); unlink("/dev/log");
+$line = logged(function() use (&$list, $media) { $list = scan($media, "yes"); });
 check("scan: nor does the filesystem scan offer one of them", $list === array($reach("Home Assistant (VM)"), $unsaved[0], "$A/left"), json_encode($list));
 check("scan: the log names what else than containers uses folders in appdata", strpos($line, "also_in_use_by=app_config (Docker volume) + by_plugin (Docker volume) + layers (Docker volume) + Home Assistant (VM) + Docker + VM service, offered=0, fs_offered=1") !== false, $line);
 foreach ( $users as $folder => $reason ) {
-  $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/$folder")), $media);
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/$folder")), $media);
   check("delete: $folder is refused, saying what uses it", is_file("$A/$folder/live.db") && strpos($reply, $reason) !== false, $reply);
 }
 // Something that decides "in use" can't be read: nothing is offered and nothing is deleted. Stale templates need only the containers
@@ -273,7 +276,7 @@ $refuses = function($what, $page, $answer, $templates = true) use ($A, $scanAll)
   $reply = post($scanAll, array());
   check("$what: the page offers no folder and says why", strpos($reply, $page) !== false && strpos($reply, "class='appdata'") === false && strpos($reply, "socket") === false, $reply);
   check("$what: stale templates are " . ( $templates ? "" : "not " ) . "listed", ( strpos($reply, "my-db.xml") !== false ) === $templates, $reply);
-  $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/left")), array());
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/left")), array());
   check("$what: a delete is refused", is_file("$A/left/live.db") && strpos($reply, $answer) === 0, $reply);
 };
 put("$tpl/my-db.xml", template("db", ""));
@@ -305,6 +308,14 @@ foreach ( array("docker.cfg" => "Unraid's Docker settings can't be read, so the 
   if ( $cfg === "docker.cfg" ) { unlink("/boot/config/$cfg"); $refuses("no $cfg", str_replace("'", "&#039;", $answer), $answer); }
   put("/boot/config/$cfg", $kept);
 }
+$ignoreList = "/boot/config/plugins/appdata.cleanup.ng/ignore.list";
+@mkdir(dirname($ignoreList), 0755, true);
+symlink("/sys/kernel/uevent_seqnum", $ignoreList);   // it gives less than its size says, as a file does on a failing flash drive
+$answer = "The ignore list can't be read, so the plugin can't tell which folders to leave alone.";
+$refuses("the ignore list can't be read", str_replace("'", "&#039;", $answer), $answer);
+$reply = post(array("action" => "ignorePath", "path" => "$A/left"), array());
+check("ignore: a list that can't be read isn't replaced", $reply === "failed" && is_link($ignoreList), $reply);
+unlink($ignoreList);
 // Docker's or the VMs' storage right in the appdata share: any folder there may be part of it, unless the VMs' own settings can be read
 $shareItself = array("$A/", "/mnt/cache/appdata/", "/mnt/user0/appdata");
 $answer = "Docker keeps its own storage right in the appdata share, so the plugin can't tell which folders are Docker's.";
@@ -348,6 +359,193 @@ check("stale templates: listed only when asked for", strpos($reply, "acng-templa
 $docker = array();
 wipe($tpl); wipe($A); wipe("/etc/libvirt"); unlink("/boot/config/domain.cfg");
 
+// Which folders are listed, and what each row sends back: path as shown => app, size and the paths of its box and links
+$rows = function() use ($scanAll) {
+  $dom = new DOMDocument();
+  @$dom->loadHTML('<?xml encoding="utf-8"?>' . post($scanAll, array()));
+  $page = new DOMXPath($dom);
+  $rows = array();
+  foreach ( $page->query("//div[@class='acng-row']") as $item ) {
+    $get = function($what) use ($page, $item) { return $page->query(".//$what", $item)->item(0)->textContent; };
+    $rows[$get("*[@class='acng-path']")] = array("app" => $get("*[@class='acng-app']"), "size" => $get("*[@class='acng-size']"),
+      "box" => $get("input/@value"), "browse" => $get("*[@class='acng-browse']/@data-path"), "ignore" => $get("*[@class='acng-ignore']/@data-path"));
+  }
+  return $rows;
+};
+$templates = function($apps) use ($tpl) {   // app => its mappings, container side => host side
+  wipe($tpl);
+  foreach ( $apps as $app => $maps ) put("$tpl/my-$app.xml", template($app, implode("", array_map(function($target, $host) { return cfg("Path", $target, $host); }, array_keys($maps), $maps))));
+};
+dockerCfg($A);
+$cases = array(   // what => folders there, apps, and the rows: path => app
+  "two apps in one group folder" => array(array("media/bazarr", "media/jackett"), array("bazarr" => array("/config" => "$A/media/bazarr"), "jackett" => array("/config" => "$A/media/jackett")),
+    array("$A/media/bazarr" => "bazarr", "$A/media/jackett" => "jackett")),
+  "a name that starts with another's" => array(array("plex", "plex-meta"), array("plex" => array("/config" => "$A/plex"), "plex-meta" => array("/config" => "$A/plex-meta")), array("$A/plex-meta" => "plex-meta", "$A/plex" => "plex")),
+  "a folder of three apps goes by the first whose own it is" => array(array("shared"), array("a" => array("/x" => "$A/shared"), "b" => array("/config" => "$A/shared"), "c" => array("/config" => "$A/shared")), array("$A/shared" => "b")),
+  "or, when it is nobody's own, by the first" => array(array("shared"), array("a" => array("/x" => "$A/shared"), "b" => array("/y" => "$A/shared")), array("$A/shared" => "a")),
+  "one folder by two paths" => array(array("x"), array("app" => array("/config" => "/mnt/cache/appdata/x/", "/data" => "$A/x")), array("/mnt/cache/appdata/x/" => "app")),
+  "an app's own folder, not the one in it that it maps too" => array(array("plex/transcode"), array("plex" => array("/config" => "$A/plex", "/transcode" => "$A/plex/transcode")), array("$A/plex" => "plex")),
+  "nor one in it that another app maps" => array(array("qbit/scripts", "radarr"), array("qbit" => array("/config" => "$A/qbit"), "radarr" => array("/scripts" => "$A/qbit/scripts", "/config" => "$A/radarr")), array("$A/qbit" => "qbit", "$A/radarr" => "radarr")),
+  "nor one beside another app's own that it only borrows" => array(array("kometa/config", "kometa/assets", "cards"), array("cards" => array("/config" => "$A/cards", "/assets" => "$A/kometa/assets"), "kometa" => array("/config" => "$A/kometa/config")),
+    array("$A/cards" => "cards", "$A/kometa/config" => "kometa")),
+  "it borrows nothing where it has its own too" => array(array("media/bazarr", "media/subs", "media/x"), array("bazarr" => array("/config" => "$A/media/bazarr"), "x" => array("/config" => "$A/media/x", "/subs" => "$A/media/subs")),
+    array("$A/media/bazarr" => "bazarr", "$A/media/x" => "x", "$A/media/subs" => "x")),
+  "nor beside an own folder that is gone" => array(array("kometa/assets"), array("cards" => array("/assets" => "$A/kometa/assets"), "kometa" => array("/config" => "$A/kometa/config")), array("$A/kometa/assets" => "cards")),
+  "a folder with another app's own in it isn't a row yet" => array(array("media/bazarr", "tv/sonarr"), array("media" => array("/config" => "$A/media", "/tv" => "$A/tv"), "bazarr" => array("/config" => "$A/media/bazarr"), "sonarr" => array("/config" => "$A/tv/sonarr")),
+    array("$A/media/bazarr" => "bazarr", "$A/tv/sonarr" => "sonarr")),
+  "a folder that is gone isn't a row, nor is a hidden one" => array(array("left", ".Recycle.Bin"), array("gone" => array("/config" => "$A/gone")), array("$A/left" => "leftno template")),
+  "a path that is gone hides neither the folder it was in nor the one of that name on another pool" => array(array("plex", "web"), array("plex" => array("/config" => "/mnt/old/appdata/plex"), "web" => array("/config" => "$A/web/config")),
+    array("$A/plex" => "plexno template", "$A/web" => "webno template")),
+  "nor what another mapping names" => array(array("x"), array("a" => array("/config" => "/mnt/old/appdata/x"), "b" => array("/data" => "$A/x")), array("$A/x" => "b")),
+  "a name with a control character isn't offered: a delete refuses it" => array(array("left", "tab\there"), array(), array("$A/left" => "leftno template")),
+  "a template without a name" => array(array("x"), array("" => array("/config" => "$A/x")), array("$A/x" => "")),
+  "a mapping without its container side isn't one" => array(array("half"), array("half" => array("" => "$A/half")), array("$A/half" => "halfno template")),
+);
+foreach ( $cases as $what => $case ) {
+  wipe($A);
+  foreach ( $case[0] as $folder ) put("$A/$folder/db", "x");
+  put("$A/notes.txt", "x");   // never a row
+  $templates($case[1]);
+  $list = array_map(function($row) { return $row["app"]; }, $rows());
+  check("list: $what", $list === $case[2], json_encode($list));
+}
+foreach ( array("config", "assets") as $folder ) put("$A/kometa/$folder/db", "x");
+$templates(array("cards" => array("/assets" => "$A/kometa/assets"), "kometa" => array("/config" => "$A/kometa/config")));
+$list = scan(array("kometa" => "$A/kometa/config:/config"), "yes");
+check("list: nor is a borrowed one while the app it is beside is installed", ! preg_grep("#kometa#", $list), json_encode($list));
+wipe($A);
+put("$A/default/db", "x");
+$templates(array("app" => array("/config" => "")));
+file_put_contents("$tpl/my-app.xml", str_replace('Default=""', "Default=\"$A/default\"", file_get_contents("$tpl/my-app.xml")));
+$list = $rows();
+check("list: a path left blank is its default, as Unraid maps it", ( $list["$A/default"]["app"] ?? "" ) === "app", json_encode($list));
+
+// A link is never offered or followed, unless it is the appdata share itself (Unraid's exclusive shares)
+$delete = function($path) { return post(array("action" => "deleteAppdata", "folders" => array($path)), array()); };
+wipe($A);
+put("/mnt/tank/appdata/real/deep/db", "x");
+symlink("/mnt/tank/appdata", $A);
+symlink("$A/real", "$A/alias");
+symlink("/mnt/user/other", "$A/films");
+put("/mnt/user/other/film.mkv", "x");
+$templates(array("alias" => array("/config" => "$A/alias"), "deep" => array("/config" => "$A/alias/deep")));
+$list = array_keys($rows());
+check("link: only the real folder is offered", $list === array("$A/real"), json_encode($list));
+foreach ( array("alias" => "/mnt/tank/appdata/real", "alias/deep" => "/mnt/tank/appdata/real/deep", "films" => "/mnt/user/other") as $name => $target ) {
+  $reply = $delete("$A/$name");
+  check("link: a delete of $name is refused", is_file("$A/real/deep/db") && is_file("/mnt/user/other/film.mkv") && strpos($reply, "A link on this path leads to $target,") !== false, $reply);
+}
+$refusals = array("" => "(empty path)\nThe page sent an empty path", "$A/real\n" => "(invalid path)\nThe page sent a path with control characters", "$A/gone" => "$A/gone\nAlready gone",
+  "/mnt/user/other" => "/mnt/user/other\nOutside the appdata share", $A => "$A\nOutside the appdata share", "$A/real/.." => "$A/real/..\nOutside the appdata share");
+foreach ( $refusals as $path => $reason ) {
+  $reply = $delete($path);
+  check("delete: " . json_encode($path) . " is refused, saying why", is_file("$A/real/deep/db") && is_file("/mnt/user/other/film.mkv") && strpos($reply, "refused 1 of 1:\n$reason") === 0, $reply);
+}
+$reply = $delete("$A/real");
+clearstatcache();
+check("link: a folder goes when only the share is a link", $reply === "deleted" && ! file_exists("/mnt/tank/appdata/real") && is_link($A), $reply);
+unlink($A);
+put("/mnt/tank/other/real/db", "x");
+symlink("/mnt/tank/other", $A);
+$list = $rows();
+$reply = $delete("$A/real");
+check("link: nothing goes when the share is a link to a folder that isn't appdata", $list === array() && is_file("/mnt/tank/other/real/db") && strpos($reply, "A link on this path leads to /mnt/tank/other/real,") !== false, json_encode($list) . $reply);
+unlink($A); wipe("/mnt/tank/other"); wipe("/mnt/tank/appdata"); wipe("/mnt/user/other");
+
+// A row that names the cache pool: size, tree and delete are those of the whole folder, so through /mnt/user, unless that pool
+// is left out of the user shares or there is no /mnt/user
+$pooled = "/mnt/cache/appdata/pooled";
+$templates(array("pooled" => array("/config" => $pooled)));
+foreach ( array("yes" => "$A/pooled", "no" => $pooled) as $shared => $goes ) {
+  put("/usr/local/emhttp/state/disks.ini", "[\"disk1\"]\nname=\"disk1\"\nshareEnabled=\"yes\"\n[\"cache\"]\nname=\"cache\"\nshareEnabled=\"$shared\"\n");
+  put("$A/pooled/in the share.bin", str_repeat("x", 90000));
+  put("$pooled/on the pool.bin", "x");
+  $row = $rows()[$pooled] ?? array("size" => "", "browse" => "", "box" => "");
+  $size = appdataCleanupNgFormatBytes((int)shell_exec("du -sb '$goes'"));
+  check("pool, in the user shares: $shared: a row's size is that of what goes", $row["size"] === $size, "$size " . json_encode($row));
+  $tree = post(array("root" => $row["browse"], "dir" => $row["browse"]), array(), "tree.php");
+  check("pool, in the user shares: $shared: so is its tree", strpos($tree, $shared === "yes" ? ">in the share.bin</a>" : ">on the pool.bin</a>") !== false && substr_count($tree, "<li") === 1, $tree);
+  $reply = $delete($row["box"]);
+  clearstatcache();
+  check("pool, in the user shares: $shared: and only that goes", $reply === "deleted" && file_exists("$A/pooled") === ( $shared === "no" ) && file_exists($pooled) === ( $shared === "yes" ), $reply);
+}
+unlink("/usr/local/emhttp/state/disks.ini");
+put("$pooled/on the pool.bin", "x");
+wipe("/mnt/user");
+dockerCfg("/mnt/cache/appdata");
+@mkdir("/mnt/cache/appdata/unsaved");
+$reply = post($scanAll, array());
+$list = array_map(function($row) { return $row["app"]; }, $rows());
+check("no user shares: the folders on the pool are listed", $list === array("/mnt/cache/appdata/pooled" => "pooled", "/mnt/cache/appdata/unsaved" => "unsavedno template") && strpos($reply, "appdata still present") !== false, json_encode($list));
+$reply = $delete("/mnt/cache/appdata/pooled");
+clearstatcache();
+check("no user shares: and can be deleted", $reply === "deleted" && ! file_exists("/mnt/cache/appdata/pooled"), $reply);
+put("$pooled/on the pool.bin", "x");
+$row = $rows()[$pooled];
+put("$A/pooled/in the share.bin", "x");   // the shares are turned on while the page is open
+$reply = $delete($row["box"]);
+clearstatcache();
+check("no user shares: only what the page showed goes when they are turned on while it is open", $reply === "deleted" && ! file_exists($pooled) && is_file("$A/pooled/in the share.bin"), $reply);
+wipe("/mnt/cache"); wipe("/mnt/user"); wipe($tpl);
+dockerCfg($A);
+
+// Ignored: that folder, what is in it and what it is in are neither offered nor deleted
+foreach ( array("media/bazarr/logs", "media/jackett") as $folder ) put("$A/$folder/db", "x");
+$templates(array("bazarr" => array("/config" => "$A/media/bazarr"), "jackett" => array("/config" => "$A/media/jackett"), "loki" => array("/logs" => "$A/media/bazarr/logs")));
+$reply = post(array("action" => "ignorePath", "path" => $rows()["$A/media/bazarr"]["ignore"] ?? ""), array());
+$line = logged(function() use (&$list, $rows) { $list = array_keys($rows()); });
+check("ignore: its row goes, and none comes for the folder in it; the one beside it stays", $reply === "ok" && $list === array("$A/media/jackett"), $reply . json_encode($list));
+check("ignore: the log says the list held a folder back", strpos($line, "also_in_use_by=The ignore list, offered=1,") !== false, $line);
+wipe($tpl);
+check("ignore: the folder it is in isn't offered once no template names it", $rows() === array(), json_encode($rows()));
+foreach ( array("media", "media/bazarr", "media/bazarr/logs") as $folder ) {
+  $reply = $delete("$A/$folder");
+  check("ignore: a delete of $folder is refused", is_file("$A/media/bazarr/logs/db") && strpos($reply, "$A/media/bazarr is on the ignore list") !== false, $reply);
+}
+file_put_contents($ignoreList, "$A/media\n");
+dockerCfg("$A/media");   // Unraid's appdata location moved into the ignored folder
+$list = scan(array(), "yes");
+check("ignore: the appdata share itself on the list holds nothing back, and isn't named as a mount", $list === array($unsaved[0], "$A/media/bazarr", "$A/media/jackett"), json_encode($list));
+unlink($ignoreList);
+dockerCfg($A);
+
+// A row's own box and links reach its own folder, whatever its name: neither a "+" or "%41" read as a code nor a byte
+// that isn't UTF-8 may turn into another folder (the one after the =>)
+wipe($A);
+$names = array("notepad++" => "notepad", "a%41b" => "aAb", "caf\xE9" => "caf", "it's $(x) & `y`" => "it");
+foreach ( $names as $odd => $other ) { put("$A/$odd/db", str_repeat("x", 90000)); put("$A/$other/db", "x"); }
+$reply = post(array("action" => "deleteAppdata", "paths" => array("$A/a%41b")), array());
+check("name: a page from before the update sent $A/a%41b as it is, so its delete is refused", is_file("$A/aAb/db") && is_file("$A/a%41b/db") && $reply === "This page is out of date.\nWhat to do: Reload the page, then try again.", $reply);
+foreach ( $names as $odd => $other ) {
+  $shown = "$A/" . str_replace("\xE9", "\u{FFFD}", $odd);
+  $list = $rows();
+  $row = $list[$shown] ?? array("size" => "", "box" => "", "ignore" => "");
+  check("name: $shown shows its own size", $row["size"] !== "" && isset($list["$A/$other"]) && $row["size"] !== $list["$A/$other"]["size"], json_encode($row));
+  check("name: $shown is what its row is called", ( $row["app"] ?? "" ) === substr($shown, strlen("$A/")) . "no template", json_encode($row));
+  $reply = post(array("action" => "ignorePath", "path" => $row["ignore"]), array());
+  $list = $rows();
+  check("name: $shown is ignored, and only that", $reply === "ok" && ! isset($list[$shown]) && isset($list["$A/$other"]), $reply . json_encode(array_keys($list)));
+  $page = post($scanAll, array());
+  check("name: $shown is what the ignored row says", strpos($page, "<span class='acng-ipath'>" . htmlspecialchars($shown, ENT_QUOTES) . "</span>") !== false, $page);
+  $reply = post(array("action" => "unignorePath", "path" => preg_match("/class='acng-unignore' data-path='([^']*)'/", $page, $m) ? $m[1] : ""), array());
+  check("name: $shown is offered again", $reply === "ok" && isset($rows()[$shown]), $reply);
+  $reply = $delete($row["box"]);
+  clearstatcache();
+  check("name: $shown is deleted, and only that", $reply === "deleted" && ! file_exists("$A/$odd") && is_file("$A/$other/db"), $reply);
+}
+
+// rm stops part-way: the reply says so, and the row that stays shows the size of what is left
+put("$A/busy/keep/db", "x");
+put("$A/busy/keep/big.bin", str_repeat("x", 90000));
+$size = $rows()["$A/busy"]["size"] ?? "";
+put("/tmp/acng-bin/rm", "#!/bin/sh\n" . trim((string)shell_exec("command -v rm")) . " -f \"\$2/keep/big.bin\"\necho \"rm: cannot remove '\$2/keep/db': Device or resource busy\"\nexit 1\n");
+chmod("/tmp/acng-bin/rm", 0755);
+$reply = $delete("$A/busy");
+unlink("/tmp/acng-bin/rm");
+$left = $rows()["$A/busy"]["size"] ?? "";
+check("delete: one that stops part-way says so, and the size is measured again", strpos($reply, "refused 0 of 1:\n$A/busy\nNot fully deleted.\n- rm: cannot remove") === 0 && $size !== "" && $left !== "" && $left !== $size, "$reply $size $left");
+wipe($A);
+
 // The tree under a row, through the real tree.php: each item's attributes, its link and its text, or the one note
 dockerCfg($A);
 $tree = function($dir, $root = null) use ($A) {
@@ -388,16 +586,14 @@ $items = $tree(rawurldecode(preg_match('/ rel=(\S+) /', $item, $m) ? $m[1] : "")
 $reply = post(array("action" => "peekFile", "path" => preg_match('/ rel=(\S+) /', $items[0], $m) ? $m[1] : ""), array());
 check("tree: a folder and a file whose names aren't UTF-8 open", substr($items[0], -12) === " m\u{FFFD}sli.txt" && strpos($reply, "found</pre>") !== false, json_encode($items) . $reply);
 wipe("$A/tree/App2/caf\xE9");
-// So does a row's folder, from the row's own browse link: one named that way, and one a template names on the cache pool
+// So does a row's folder, from the row's own browse link
 put("$A/caf\xE9 50% 'off'/in a row.txt", "x");
-put("$A/pooled/on the cache pool.txt", "x");
-put("$tpl/my-pooled.xml", template("pooled", cfg("Path", "/config", "/mnt/cache/appdata/pooled")));
 $dom = new DOMDocument();
 @$dom->loadHTML('<?xml encoding="utf-8"?>' . post($scanAll, array()));
 $opened = "";
 foreach ( (new DOMXPath($dom))->query("//a[@class='acng-browse']/@data-path") as $link ) $opened .= post(array("root" => $link->value, "dir" => $link->value), array(), "tree.php");
-foreach ( array("in a row.txt", "on the cache pool.txt") as $file ) check("browse: a row's link opens its folder ($file)", strpos($opened, ">$file</a>") !== false, $opened);
-wipe($tpl); wipe("$A/caf\xE9 50% 'off'"); wipe("$A/pooled");
+check("browse: a row's link opens its folder", strpos($opened, ">in a row.txt</a>") !== false, $opened);
+wipe("$A/caf\xE9 50% 'off'");
 $gone = array("This folder is gone or can't be read. Reload the page.");
 $notes = array("$A/tree/app10/" => array("This folder is empty"), "$A/tree/missing/" => $gone, "$A/tree/b.YML" => $gone, "$A/tree/out/" => $gone, "$A/treehouse" => $gone,
   "$A/tree/App2/\0" => $gone, "$A/tree/../../other" => $gone, "/mnt/user/other" => $gone, "/" => $gone, "" => $gone);
@@ -436,7 +632,7 @@ foreach ( array("film", "out/film.mkv", "out", "in", "Dead.log", "null") as $nam
 
 // A delete takes a link and leaves what it points to; a hard link's file stays under its other name
 link("/mnt/user/other/<i>/film.mkv", "$A/tree/hardlink.mkv");
-$reply = post(array("action" => "deleteAppdata", "paths" => array("$A/tree")), $media);
+$reply = post(array("action" => "deleteAppdata", "folders" => array("$A/tree")), $media);
 clearstatcache();
 check("delete: a folder goes with its links, not what they point to", $reply === "deleted" && ! file_exists("$A/tree") && @file_get_contents("/mnt/user/other/<i>/film.mkv") === "x" && is_dir("$A/treehouse"), $reply);
 
