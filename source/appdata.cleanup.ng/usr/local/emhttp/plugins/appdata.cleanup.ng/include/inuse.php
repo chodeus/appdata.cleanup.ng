@@ -1,6 +1,6 @@
 <?PHP
 # What on this server uses which folders. What can't be read comes back as null, and then nothing may be offered or deleted.
-# The VMs of a VM service that is off can't be known: that blocks nothing, unless it keeps them right in the appdata share
+# While the VM service is off its VMs can't be known. That alone blocks nothing, unless it keeps them right in the appdata share
 
 # why nothing is offered or deleted when Docker can't say which folders are in use
 function appdataCleanupNgDockerRefusal($running) {
@@ -46,7 +46,7 @@ function appdataCleanupNgContainers(&$why = null) {
 
 # the VMs, name => host paths in its settings; null when one can't be read, or when none is there though they are $needed
 function appdataCleanupNgVms($needed) {
-  $dir = "/etc/libvirt/qemu";   # on libvirt.img, which is only mounted while the VM service runs
+  $dir = "/etc/libvirt/qemu";   # on libvirt.img, mounted while the VM service runs: without it not there, so an empty one means no VMs
   $files = @scandir($dir);
   if ( $files === false ) return $needed ? null : array();
   $vms = array();
