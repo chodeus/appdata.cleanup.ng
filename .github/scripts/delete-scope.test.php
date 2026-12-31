@@ -1,8 +1,8 @@
 <?php
 // What a delete can reach: appdataCleanupNgZfsDestroy() with a fake zfs first on PATH, nested mounts, and datasets.
-// It creates folders under /mnt, so it runs only in a throwaway container: docker run ... php:8.2-cli
+// It writes /dev/log and folders under /mnt, so it runs only in a throwaway container: docker run ... php:8.2-cli
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/mnt"));
+acngTestRefuseUnlessThrowaway(array("/dev/log", "/mnt"));
 $helpers = $argv[1] ?? __DIR__ . "/../../source/appdata.cleanup.ng/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php";
 require $helpers;
 
