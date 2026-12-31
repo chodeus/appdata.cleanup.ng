@@ -190,7 +190,7 @@ symlink("$A/old", "$A/media/link");   // on a pool only: the mover can take a li
 $list = scan($media + array("app" => "/mnt/user0/appdata/media/link:/config"), "yes");
 unlink("$A/media/link");
 check("scan: nor one a container reaches through a link the array no longer holds", $list === $unsaved, json_encode($list));
-$delete = array("action" => "deleteAppdata", "paths" => array("$A/old"));
+$delete = array("action" => "deleteAppdata", "folders" => array("$A/old"));
 $reply = post($delete, $array);
 check("delete: a folder a container maps through /mnt/user0 is refused", is_file("$A/old/live.db") && strpos($reply, "Mapped into an installed container") !== false, $reply);
 $reply = post($delete, $media);
@@ -232,7 +232,7 @@ foreach ( array($A, "/mnt/cache/appdata") as $view ) {
     $binds = array("backup" => "$view/media:/media:ro") + ( $by === "container" ? array("app" => "$view/old:/config") : array() );
     $list = scan($binds);
     check("scan: with appdata at /mnt/user0, a folder a $by uses through $view is not offered, nor one inside a container's folder there", $list === array("/mnt/user0/appdata/left"), json_encode($list));
-    $reply = post(array("action" => "deleteAppdata", "paths" => array($old)), $binds);
+    $reply = post(array("action" => "deleteAppdata", "folders" => array($old)), $binds);
     check("delete: with appdata at /mnt/user0, a folder a $by uses through $view is refused", is_file("$old/live.db") && strpos($reply, $reason) !== false, $reply);
   }
 }
@@ -267,7 +267,7 @@ $line = logged(function() use (&$list, $media) { $list = scan($media, "yes"); })
 check("scan: nor does the filesystem scan offer one of them", $list === array($reach("Home Assistant (VM)"), $unsaved[0], "$A/left"), json_encode($list));
 check("scan: the log names what else than containers uses folders in appdata", strpos($line, "also_in_use_by=app_config (Docker volume) + by_plugin (Docker volume) + layers (Docker volume) + Home Assistant (VM) + Docker + VM service, offered=0, fs_offered=1") !== false, $line);
 foreach ( $users as $folder => $reason ) {
-  $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/$folder")), $media);
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/$folder")), $media);
   check("delete: $folder is refused, saying what uses it", is_file("$A/$folder/live.db") && strpos($reply, $reason) !== false, $reply);
 }
 // Something that decides "in use" can't be read: nothing is offered and nothing is deleted. Stale templates need only the containers
@@ -276,7 +276,7 @@ $refuses = function($what, $page, $answer, $templates = true) use ($A, $scanAll)
   $reply = post($scanAll, array());
   check("$what: the page offers no folder and says why", strpos($reply, $page) !== false && strpos($reply, "class='appdata'") === false && strpos($reply, "socket") === false, $reply);
   check("$what: stale templates are " . ( $templates ? "" : "not " ) . "listed", ( strpos($reply, "my-db.xml") !== false ) === $templates, $reply);
-  $reply = post(array("action" => "deleteAppdata", "paths" => array("$A/left")), array());
+  $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/left")), array());
   check("$what: a delete is refused", is_file("$A/left/live.db") && strpos($reply, $answer) === 0, $reply);
 };
 put("$tpl/my-db.xml", template("db", ""));
@@ -421,7 +421,7 @@ $list = $rows();
 check("list: a path left blank is its default, as Unraid maps it", ( $list["$A/default"]["app"] ?? "" ) === "app", json_encode($list));
 
 // A link is never offered or followed, unless it is the appdata share itself (Unraid's exclusive shares)
-$delete = function($path) { return post(array("action" => "deleteAppdata", "paths" => array($path)), array()); };
+$delete = function($path) { return post(array("action" => "deleteAppdata", "folders" => array($path)), array()); };
 wipe($A);
 put("/mnt/tank/appdata/real/deep/db", "x");
 symlink("/mnt/tank/appdata", $A);
@@ -480,7 +480,13 @@ check("no user shares: the folders on the pool are listed", $list === array("/mn
 $reply = $delete("/mnt/cache/appdata/pooled");
 clearstatcache();
 check("no user shares: and can be deleted", $reply === "deleted" && ! file_exists("/mnt/cache/appdata/pooled"), $reply);
-wipe("/mnt/cache"); wipe($tpl);
+put("$pooled/on the pool.bin", "x");
+$row = $rows()[$pooled];
+put("$A/pooled/in the share.bin", "x");   // the shares are turned on while the page is open
+$reply = $delete($row["box"]);
+clearstatcache();
+check("no user shares: only what the page showed goes when they are turned on while it is open", $reply === "deleted" && ! file_exists($pooled) && is_file("$A/pooled/in the share.bin"), $reply);
+wipe("/mnt/cache"); wipe("/mnt/user"); wipe($tpl);
 dockerCfg($A);
 
 // Ignored: that folder, what is in it and what it is in are neither offered nor deleted
@@ -508,6 +514,8 @@ dockerCfg($A);
 wipe($A);
 $names = array("notepad++" => "notepad", "a%41b" => "aAb", "caf\xE9" => "caf", "it's $(x) & `y`" => "it");
 foreach ( $names as $odd => $other ) { put("$A/$odd/db", str_repeat("x", 90000)); put("$A/$other/db", "x"); }
+$reply = post(array("action" => "deleteAppdata", "paths" => array("$A/a%41b")), array());
+check("name: a page from before the update sent $A/a%41b as it is, so its delete is refused", is_file("$A/aAb/db") && is_file("$A/a%41b/db") && $reply === "This page is out of date.\nWhat to do: Reload the page, then try again.", $reply);
 foreach ( $names as $odd => $other ) {
   $shown = "$A/" . str_replace("\xE9", "\u{FFFD}", $odd);
   $list = $rows();
@@ -624,7 +632,7 @@ foreach ( array("film", "out/film.mkv", "out", "in", "Dead.log", "null") as $nam
 
 // A delete takes a link and leaves what it points to; a hard link's file stays under its other name
 link("/mnt/user/other/<i>/film.mkv", "$A/tree/hardlink.mkv");
-$reply = post(array("action" => "deleteAppdata", "paths" => array("$A/tree")), $media);
+$reply = post(array("action" => "deleteAppdata", "folders" => array("$A/tree")), $media);
 clearstatcache();
 check("delete: a folder goes with its links, not what they point to", $reply === "deleted" && ! file_exists("$A/tree") && @file_get_contents("/mnt/user/other/<i>/film.mkv") === "x" && is_dir("$A/treehouse"), $reply);
 

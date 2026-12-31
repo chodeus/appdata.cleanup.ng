@@ -38,12 +38,11 @@ function appdataCleanupNgTopFolders() {
   return $folders;
 }
 
-# what speaks against a delete of $path: its problem and next step, see appdataCleanupNgExplain(), or null. $taken: canonical
-# path => what holds it, see appdataCleanupNgInUse(). $real becomes the folder a delete takes
-function appdataCleanupNgObjection($path,$taken,&$real = null) {
+# what speaks against a delete of $folder: its problem and next step, see appdataCleanupNgExplain(), or null. $taken: canonical
+# path => what holds it, see appdataCleanupNgInUse(). $real becomes the same folder through no link, for the delete to take
+function appdataCleanupNgObjection($folder,$taken,&$real = null) {
   $yourself = "Delete it yourself if you're sure nothing needs it";
-  if ( ! appdataCleanupNgPathWithinAppdata($path) ) return array("problem"=>"Outside the appdata share, so this plugin won't delete it","next"=>$yourself);
-  $folder = appdataCleanupNgWholeFolder($path);
+  if ( ! appdataCleanupNgPathWithinAppdata($folder) ) return array("problem"=>"Outside the appdata share, so this plugin won't delete it","next"=>$yourself);
   $real = @realpath($folder);
   if ( $real === false ) return array("problem"=>"Already gone","next"=>"Reload the page");
   # a link would pass the checks under its own name while rm or zfs acts on its target
@@ -53,7 +52,7 @@ function appdataCleanupNgObjection($path,$taken,&$real = null) {
 
 # the $folders nothing speaks against: the ones to offer
 function appdataCleanupNgFree($folders,$taken) {
-  return array_filter($folders,function($folder) use ($taken) { return ! appdataCleanupNgObjection($folder['HostDir'],$taken,$real) && is_dir($real); });
+  return array_filter($folders,function($folder) use ($taken) { return ! appdataCleanupNgObjection(appdataCleanupNgWholeFolder($folder['HostDir']),$taken,$real) && is_dir($real); });
 }
 
 # of two $folders one inside the other only one: the outer when it is an app's own and the inner isn't, else the inner

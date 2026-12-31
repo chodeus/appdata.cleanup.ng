@@ -255,10 +255,10 @@ function loadAppdata() {
 }
 
 function deleteAppdata() {
-	var paths = [], names = [];
+	var folders = [], names = [];
 	var zfsCount = 0;
 	$('.appdata:checked').each(function() {
-		paths.push($(this).val());
+		folders.push($(this).val());
 		names.push($(this).closest(".acng-row").find(".acng-path").text());
 		if ( $(this).data("zfs") ) zfsCount++;
 	});
@@ -283,7 +283,7 @@ function deleteAppdata() {
 		showLoaderOnConfirm: true
 	}, function() {
 		swal("<?tr("Deleting Folders")?>","<?tr("Depending upon the size of the folders, this may take a few minutes")?>","info");
-		$.post(caURL,{action:'deleteAppdata',paths:paths,zfs:($('#zfsEnable').is(':checked')?'yes':'no'),csrf_token:csrf_token},function(data) {
+		$.post(caURL,{action:'deleteAppdata',folders:folders,zfs:($('#zfsEnable').is(':checked')?'yes':'no'),csrf_token:csrf_token},function(data) {
 			// the server answers "deleted" only when every path was removed; anything else is a refusal
 			var reply = $.trim(String(data || ""));
 			if (reply === "deleted") swal("<?tr("Deleted")?>","","success");

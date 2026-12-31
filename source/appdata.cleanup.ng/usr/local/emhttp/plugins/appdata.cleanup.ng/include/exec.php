@@ -63,7 +63,7 @@ case 'getOrphanAppdata':
     $badges = "";
     if ( $zfs !== "" ) $badges .= "<span class='acng-zfs' title='ZFS dataset: ".appdataCleanupNgHtml($zfs)."'>ZFS</span>";
     if ( $noTemplate ) $badges .= "<span class='acng-notpl' title='No saved template references this folder'>no template</span>";
-    $posted = appdataCleanupNgUrlPath($volume['HostDir']);
+    $posted = appdataCleanupNgUrlPath($folder);
     $zfsAttr = $zfs !== "" ? " data-zfs='1'" : "";
     return "<div class='acng-row'>"
          . "<label class='acng-rowmain'>"
@@ -72,7 +72,7 @@ case 'getOrphanAppdata':
          . "<span class='acng-path'>".appdataCleanupNgHtml($volume['HostDir'])."</span>"
          . "<span class='acng-size'>".appdataCleanupNgHtml($sizeLabel)."</span>"
          . "</label>"
-         . "<a href='#' class='acng-browse' data-path='".appdataCleanupNgUrlPath($folder)."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
+         . "<a href='#' class='acng-browse' data-path='".$posted."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
          . "<span class='acng-ignore' data-path='".$posted."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
          . "</div>";
   };
@@ -110,7 +110,12 @@ case 'getOrphanAppdata':
   break;
 
 case "deleteAppdata":
-  $paths = (array)($_POST['paths'] ?? "");
+  $folders = (array)($_POST['folders'] ?? array());
+  if ( ! $folders ) {   # a page from before an update sends "paths": not encoded, and not always the folder that goes
+    appdataCleanupNgLog("deleteAppdata refused: the page is from before an update",LOG_WARNING);
+    echo appdataCleanupNgExplain("","This page is out of date","Reload the page, then try again");
+    break;
+  }
   $zfsEnabled = getPost("zfs","no") === "yes";
   # if what uses folders now can't be read, refuse (fail closed) rather than trust the client's submitted paths
   $containers = appdataCleanupNgContainers($why);
@@ -131,7 +136,7 @@ case "deleteAppdata":
   }
   $refused = array();
   $partly = 0;   # folders rm got partway through: they are listed, but not counted as untouched
-  foreach ($paths as $path) {
+  foreach ($folders as $path) {
     $path = rawurldecode((string)$path);   # from appdataCleanupNgUrlPath()
     if ( $path === "" ) { $refused[] = appdataCleanupNgExplain("(empty path)","The page sent an empty path","Reload the page and try again"); continue; }
     # a forged value must never reach syslog or the reply verbatim
@@ -181,7 +186,7 @@ case "deleteAppdata":
   }
   if ( ! empty($refused) ) {
     appdataCleanupNgLog("refused/failed delete: ".implode(", ",$refused),LOG_WARNING);
-    echo "refused ".(count($refused)-$partly)." of ".count($paths).":\n".implode("\n\n",$refused);
+    echo "refused ".(count($refused)-$partly)." of ".count($folders).":\n".implode("\n\n",$refused);
     break;
   }
   echo "deleted";

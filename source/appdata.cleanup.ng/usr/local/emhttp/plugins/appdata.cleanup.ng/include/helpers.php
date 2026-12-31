@@ -141,7 +141,7 @@ function appdataCleanupNgViewKey($path) {
   return $p;
 }
 
-# the folder a delete of $path takes: one on the cache pool goes through /mnt/user, which has every disk's part of it,
+# the folder to offer for $path: for one on the cache pool its name through /mnt/user, which has every disk's part of it,
 # unless it isn't there, or that pool is left out of the user shares: /mnt/user may then hold another folder of that name
 function appdataCleanupNgWholeFolder($path) {
   $whole = preg_replace('#^/mnt/cache/#','/mnt/user/',(string)$path);
