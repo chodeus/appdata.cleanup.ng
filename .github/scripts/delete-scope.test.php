@@ -88,7 +88,6 @@ check("refusal layout", $text === "/mnt/user/appdata/x\nNot destroyed.\n- a forg
 check("refusal without a path", appdataCleanupNgExplain("", "Docker isn't running", "Start Docker") === "Docker isn't running.\nWhat to do: Start Docker.");
 
 // The refusal goes to syslog, which makes each line of a message its own record: listen on /dev/log
-@unlink("/dev/log");
 $listener = @stream_socket_server("udg:///dev/log", $errno, $errstr, STREAM_SERVER_BIND);
 appdataCleanupNgLog("zfs destroy failed for cache/appdata/app: " . $forging['message'], LOG_WARNING);
 $records = array();
@@ -97,6 +96,7 @@ while ( $listener ) {
   if ( ! stream_select($ready, $none, $none2, 1) ) break;
   $records[] = stream_socket_recvfrom($listener, 8192);
 }
+@unlink("/dev/log");
 check("log: a newline in a mount path stays in one record", strpos($forging['message'], "\n") !== false && count($records) === 1 && strpos($records[0], "x forged: line") !== false, json_encode($records));
 
 // rm -rf crosses into anything mounted inside the folder, in any of its views
