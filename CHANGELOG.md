@@ -2,6 +2,13 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
+## Unreleased
+
+- New: Each deleted folder and template is named in Unraid's system log
+- Improved: Browse, Ignore and Offer again are clear buttons, and the keyboard reaches all three
+- Fixed: Paths, sizes and labels are no longer faded, which made them hard to read in the Gray and Azure themes
+- Fixed: Long names and messages are no longer stretched across the line in the Black and White themes
+
 ## 2027.01.01.1 (beta)
 
 - Improved: Folders named in your User Scripts or in Mover Tuning's settings are no longer offered
