@@ -27,16 +27,17 @@ reviews:
         - FAIL CLOSED on unknowable state: deleteAppdata/deleteTemplates must REFUSE when the live docker/container set can't be read (service down or engine unreachable). An empty container / in-use / stale set caused by a failed read must DENY the delete, never fall through to "delete everything". Flag any path where an empty keep/in-use/stale set leads to deletion.
         - GUARD THE DESTRUCTIVE OP: disk deletion must stay behind explicit user confirmation; the zfs destroy branch must require the explicit zfs-enabled flag (never zfs-destroy by default).
         - RE-CONFINE THE RESOLVED TARGET: both delete branches must realpath() the target and re-assert it is inside an appdata root before acting — a symlinked path component defeats the submitted-string checks, so act on the validated realpath, not the raw POST value.
-        - MOUNT-BOUNDARY REFUSAL IS rm-BRANCH ONLY: a recognized ZFS dataset IS a mountpoint and must be `zfs destroy`d — never rm -rf'd and never mount-refused. The dataset case is resolved first and short-circuits (continue) BEFORE the mount-point check, so the isMountPoint refusal only fires on the rm -rf branch, to reject a mountpoint that is NOT a known dataset. Flag a change that ADDS an isMountPoint/non-dataset gate to the zfs branch (rejects every valid destroy) or REMOVES the mount-point refusal from the rm branch (rm -rf across a mount).
+        - MOUNT-BOUNDARY REFUSAL IS rm-BRANCH ONLY: a recognized ZFS dataset IS a mountpoint and must be `zfs destroy`d — never rm -rf'd and never mount-refused. The dataset case is resolved first and short-circuits (continue) BEFORE the mount check, so the appdataCleanupNgMountsInside() refusal in this file only fires on the rm -rf branch, for whatever is mounted at or in the folder. Flag a change that ADDS it to the zfs branch here (rejects every valid destroy) or REMOVES it from the rm branch (rm -rf across a mount).
+        - A BTRFS SUBVOLUME IS NOT A MOUNT: rm -rf deletes it like any folder. Only one that can't be written, at or in the folder, is refused (appdataCleanupNgReadOnlySubvolume()): rm would take everything else and then fail on it. This search protects no other data, so when its find fails, rm still runs and names what stays.
         - DIFF THE SIBLING BRANCHES: the two branches must share the guards that genuinely apply to both — within-appdata confinement, realpath re-confinement, and (zfs branch) the zfs-enabled gating flag. A shared guard present on one branch and missing on its sibling is the bug — but the mount-boundary refusal is rm-only by design (above), not a shared guard.
-        - zfs destroy must escalate to -r (recursive; destroys snapshots/children irreversibly) ONLY when the dry-run shows genuine dependents (child/snapshot/clone/dependent); any other dry-run failure (busy/permission/pool) must NOT trigger -r.
-        - Never pass a raw/unsanitized request path to exec/rm/zfs — always escapeshellarg the validated realpath. No shelling out with attacker-controlled path strings.
+        - zfs destroy runs only in appdataCleanupNgZfsDestroy() (zfsdestroy.php), and last: destroy -r takes the snapshots before it finds a dataset busy. First what is outside the folder, mounted in it, cloned from its snapshots or held, then the unmount, then every process's mount table. -r only when zfs list -r -t all shows more than the dataset. What was unmounted is mounted again when it stays. Flag a change that destroys before one of these, or lets one that can't be read pass.
+        - Never pass a raw/unsanitized request path to exec/rm/zfs — always the validated realpath, quoted by appdataCleanupNgShellPath(): escapeshellarg() drops the bytes of a name that aren't UTF-8, so rm would take another folder. A dataset name goes through escapeshellarg.
     - path: "source/**/include/helpers.php"
       instructions: |
-        Confinement + filesystem primitives (appdata roots, path-within-appdata, canonicalization, mount-point test, zfs destroy, template unlink, diagnostics).
+        Confinement + filesystem primitives (appdata roots, path-within-appdata, canonicalization, what is mounted in a folder, ZFS datasets, template unlink, diagnostics).
         - NORMALIZED-PATH CHECKS ONLY: allowlist/traversal checks must run on the canonicalized path (collapse duplicate slashes, reject ../, reject control chars/newlines before normalization) — a check against the raw string is bypassable by ../ collapse.
         - CONFINEMENT-ROOT SAFETY FLOOR: a delete root must be at least /mnt/<pool>/<share>; never "/", "/mnt", or a bare pool root. A misconfigured or empty DOCKER_APP_CONFIG_PATH must fail closed to a safe default, never widen the delete root to a whole share tree or "/".
-        - FAIL CLOSED ON VERIFY FAILURE: any guard that can't verify a boundary (mount-point stat fails, zfs list fails, config parse fails) must return the DENY answer (treat-as-mount / refuse), never allow. Flag any guard that returns allow/true on a stat/exec/parse failure.
+        - FAIL CLOSED ON VERIFY FAILURE: any guard that can't verify a boundary (the mount table can't be read, zfs list fails, config parse fails) must return the DENY answer (refuse), never allow. Flag any guard that returns allow/true on a stat/exec/parse failure.
         - Template unlink must realpath the target and confirm it is inside the template dir before unlink — never unlink a path that resolves outside it.
         - Don't cache a transient exec failure (zfs/docker/du/5xx/timeout) as a definitive negative that suppresses a valid result or greenlights a delete.
         - Diagnostics bundle / any read path that echoes config or logs must redact secrets structurally (mask sensitive leaf names), not just on one endpoint.
@@ -44,7 +45,7 @@ reviews:
       instructions: |
         emhttp plugin PHP (no Composer/autoloader; raw includes; Unraid runtime globals like DockerClient, getPost, my_parse_ini_file, addBannerWarning are provided at runtime — do NOT flag them as undefined).
         - Validate and sanitize every $_POST/$_GET/getPost input before use; reject bad input before normalization, not after.
-        - No shelling out (exec/shell_exec/system/passthru) with an unsanitized path or user string — escapeshellarg validated values only.
+        - No shelling out (exec/shell_exec/system/passthru) with an unsanitized path or user string — validated values only, a path quoted by appdataCleanupNgShellPath(), anything else by escapeshellarg.
         - CSRF is enforced by Unraid itself: auto_prepend_file runs local_prepend.php,
           which checks csrf_token on every POST and unsets it before plugin code runs.
           The token must arrive as a POST field: the X-CSRF-Token header is only accepted
@@ -98,7 +99,10 @@ reviews:
         - A test that writes under /mnt, /boot/config or /var must call
           acngTestRefuseUnlessThrowaway() with every root it wipes before it
           creates anything, so it only runs in a throwaway container with no
-          mount at, above or inside those roots. Flag a new write outside the
+          mount at, above or inside those roots. The one exception is /dev/log:
+          Docker always mounts its own 64 MB tmpfs on /dev. The guard accepts only
+          that mount there, and only while /dev/log doesn't exist, so a test can
+          add that socket but never replace one. Flag a new write outside the
           listed roots, and any weakening of that guard.
         - Tests load the shipped helpers.php and call its real functions. Flag a
           test that copies the logic it claims to check, or stubs the part that
@@ -124,6 +128,11 @@ reviews:
         - Do not flag stylistic preferences that are consistent across the file
           (naming, quoting, import order, formatting, line length). Report
           correctness, security, data-loss and the classes named above.
+        - A finding in shipped code (source/) must be able to happen on a supported
+          Unraid, 6.10 to current 7.x. Say how it comes about: what the owner does
+          in Unraid's pages, in the plugin's page, with Docker or Compose, or with a
+          tool owners commonly run. A setup no owner makes (a file edited by hand, a
+          value no page offers, two actions timed to the same second) is not reported.
   tools:
     # secret scanning everywhere (caCredits/config surfaces)
     gitleaks:
