@@ -2,6 +2,54 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
+## Unreleased
+
+- New: Browse a listed folder and preview its files before you delete it (Joly0)
+- Improved: Apps that can open all of appdata are named once, above the list (Joly0)
+- Improved: The page says what it checks, what it can't, and what a delete takes
+- Improved: Deleting templates says what you lose
+- Fixed: Folders used by VMs, Docker volumes or any installed container are no longer offered
+- Fixed: Links are never followed, and an ignored folder stays with everything in it
+- Fixed: When an app has a ZFS folder open, its snapshots stay and the app is named
+- Fixed: Nothing is offered when Docker or a Compose stack can't be read completely
+- Fixed: Apps that share one parent folder are each listed
+- Fixed: The plugin works with user shares turned off
+- Improved: Folders named in your User Scripts or in Mover Tuning's settings are no longer offered
+- Fixed: A folder that is a Btrfs subvolume can be deleted
+- Fixed: Nothing is deleted from a folder that has a read-only Btrfs snapshot in it
+- Fixed: The Delete Selected Templates button stays grey until a template is ticked
+- New: Each deleted folder and template is named in Unraid's system log
+- Improved: Browse, Ignore and Offer again are clear buttons, and the keyboard reaches all three
+- Fixed: Paths, sizes and labels are no longer faded, which made them hard to read in the Gray and Azure themes
+- Fixed: Long names and messages are no longer stretched across the line in the Black and White themes
+
+## 2027.01.01.2 (beta)
+
+- New: Each deleted folder and template is named in Unraid's system log
+- Improved: Browse, Ignore and Offer again are clear buttons, and the keyboard reaches all three
+- Fixed: Paths, sizes and labels are no longer faded, which made them hard to read in the Gray and Azure themes
+- Fixed: Long names and messages are no longer stretched across the line in the Black and White themes
+
+## 2027.01.01.1 (beta)
+
+- Improved: Folders named in your User Scripts or in Mover Tuning's settings are no longer offered
+- Fixed: A folder that is a Btrfs subvolume can be deleted
+- Fixed: Nothing is deleted from a folder that has a read-only Btrfs snapshot in it
+- Fixed: The Delete Selected Templates button stays grey until a template is ticked
+
+## 2026.12.31.1 (beta)
+
+- New: Browse a listed folder and preview its files before you delete it (Joly0)
+- Improved: Apps that can open all of appdata are named once, above the list (Joly0)
+- Improved: The page says what it checks, what it can't, and what a delete takes
+- Improved: Deleting templates says what you lose
+- Fixed: Folders used by VMs, Docker volumes or any installed container are no longer offered
+- Fixed: Links are never followed, and an ignored folder stays with everything in it
+- Fixed: When an app has a ZFS folder open, its snapshots stay and the app is named
+- Fixed: Nothing is offered when Docker or a Compose stack can't be read completely
+- Fixed: Apps that share one parent folder are each listed
+- Fixed: The plugin works with user shares turned off
+
 ## 2026.11.06
 
 - A stopped Compose stack's folders are no longer offered for deletion

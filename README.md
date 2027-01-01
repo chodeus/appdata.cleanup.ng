@@ -7,7 +7,7 @@ and delete them. A modernized revival of Andrew Zawadzki's (Squid) original
 ![Appdata Cleanup NG](screenshot/mainpage-full.png)
 
 > ⚠️ **Always review the folders offered before deleting — deletion is permanent.**
-> The core — orphan detection, delete-safety confinement, and build/install — is
+> The core — finding leftovers, safe deletes, and build/install — is
 > verified on current Unraid. A few paths can only be proven on hardware the
 > author doesn't have; see [Status](#status--whats-still-being-verified).
 
@@ -25,26 +25,44 @@ For the beta, which gets fixes and features first, paste `https://raw.githubuser
 
 ## Differences from Squid's original
 
-- **Works on modern Unraid (6.10+/7.x).** The original no longer runs on current releases.
-- **Safer deletes.** Confined to the appdata share, never crosses a mount
-  boundary, and a backstop independent of what the browser submits.
-- **ZFS-aware.** Dataset folders are removed with `zfs destroy` (opt-in), not a
-  partial `rm`.
+- **Safer deletes.** Only inside your appdata share, and every folder is checked
+  again right before it is deleted.
+- **ZFS-aware.** Dataset folders are removed with `zfs destroy` and their snapshots
+  (opt-in), not a partial `rm`.
 - **Custom pools.** Appdata on a non-standard pool (e.g. a dedicated cache pool)
   is matched automatically — no configuration.
 - **Docker Compose aware.** Appdata used by Compose Manager stacks (including
   stopped/`down` stacks) is protected.
-- **More to work with.** Folder sizes, an ignore list, an optional filesystem
-  scan for template-less folders, a stale-template cleaner, and a one-click
-  diagnostics export.
+- **More to work with.** Folder sizes, a look inside each folder, an ignore list, an
+  optional list of the folders it can't match to an app, a cleaner for the saved
+  settings (templates) of removed apps, and a one-click diagnostics export.
+
+## What it leaves alone
+
+A folder isn't offered while one of these uses it, something in it, or a folder it is in:
+
+- an installed container, running or stopped
+- a Compose Manager stack, also one that is down
+- a VM (its folders are only known while the VM service is on)
+- a Docker volume, also one that no container uses any more. For a volume made with a
+  `device` option, `docker volume rm <name>` removes the volume and leaves the folder.
+  With any other volume, its data can be deleted too
+- Docker's and the VM service's own storage
+- a script in User Scripts, or Mover Tuning's settings, that names the folder. The folder of
+  an app you removed isn't offered either while a script still names it. In a script that
+  works through a list of names, every name in the script counts
+
+If one of these can't be read, nothing is offered. It can't check other plugins, other
+scripts, or stacks you took down in Portainer or Dockge. Scripts are read, not run: a folder
+that a script names in an unusual way, or only finds as it runs, can still be offered. Apps
+that can open all of appdata, like a file manager, are named above the list instead.
 
 ## Status — what's still being verified
 
 Verified on the author's system:
 
-- Orphan detection — removed-container templates **and** the optional filesystem scan
-- Delete safety — appdata-share confinement, never crossing a mount boundary, and
-  a backstop that doesn't trust what the browser submits (audited and unit-tested)
+- Finding leftovers — by the templates of removed containers **and** the optional list of other folders
+- Delete safety — only inside the appdata share, whatever the browser sends (audited and unit-tested)
 - ZFS dataset deletion — a real dataset destroyed, and one with an unmounted child dataset refused
 - Build / install / uninstall on current Unraid (6.10+/7.x)
 
