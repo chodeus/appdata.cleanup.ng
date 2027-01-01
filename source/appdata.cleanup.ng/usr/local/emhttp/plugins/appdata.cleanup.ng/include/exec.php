@@ -153,7 +153,9 @@ case "deleteAppdata":
       $partly++;
       $why = appdataCleanupNgNotAllGone($rmOut);
       $refused[] = appdataCleanupNgExplain($path,$why['problem'],$why['next'],$why['details']);
+      continue;
     }
+    appdataCleanupNgLog("deleted folder ".$real);
   }
   if ( $partly ) @unlink(appdataCleanupNgSizeCacheFile());   # the sizes in it are from before
   if ( ! empty($refused) ) {
@@ -199,11 +201,15 @@ case "deleteTemplates":
     $f = (string)$f;
     if ( appdataCleanupNgHasControlChars($f) ) { $refusedTpl[] = appdataCleanupNgExplain("(invalid template path)","The page sent a path with control characters","Reload the page and try again"); continue; }
     if ( ! isset($staleFiles[$f]) ) { $refusedTpl[] = appdataCleanupNgExplain(basename($f),"It is gone, or its app is installed now","Reload the page"); continue; }
-    if ( appdataCleanupNgDeleteTemplate($f) ) $n++;
-    else $refusedTpl[] = appdataCleanupNgExplain(basename($f),"Delete failed","Check the System Log, then try again");
+    if ( ! appdataCleanupNgDeleteTemplate($f) ) { $refusedTpl[] = appdataCleanupNgExplain(basename($f),"Delete failed","Check the System Log, then try again"); continue; }
+    $n++;
+    appdataCleanupNgLog("deleted template ".basename($f));
   }
-  appdataCleanupNgLog("deleted ".$n." stale template(s)".( $refusedTpl ? ", refused: ".implode(", ",$refusedTpl) : "" ),LOG_INFO);
-  if ( ! empty($refusedTpl) ) { echo "refused ".count($refusedTpl)." of ".count($files).":\n".implode("\n\n",$refusedTpl); break; }
+  if ( $refusedTpl ) {
+    appdataCleanupNgLog("refused/failed template delete: ".implode(", ",$refusedTpl),LOG_WARNING);
+    echo "refused ".count($refusedTpl)." of ".count($files).":\n".implode("\n\n",$refusedTpl);
+    break;
+  }
   echo "deleted ".$n;
   break;
 
