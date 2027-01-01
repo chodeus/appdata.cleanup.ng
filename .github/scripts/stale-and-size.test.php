@@ -1,8 +1,8 @@
 <?php
-// Stale templates, folder sizes, the scan's list, what a delete refuses, the folder tree, a file's preview and ZFS datasets. It writes the paths below, so run it only in a throwaway container:
+// Stale templates, folder sizes, the scan's list, what a delete refuses and logs, the folder tree, a file's preview and ZFS datasets. It writes the paths below, so run it only in a throwaway container:
 // docker run ... -e ACNG_TEST_CA_HELPERS=<CA's include/helpers.php> php:8.2-cli php .github/scripts/stale-and-size.test.php
 require __DIR__ . "/throwaway-container.php";
-acngTestRefuseUnlessThrowaway(array("/boot/config", "/dev/log", "/etc/libvirt", "/mnt", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-pool", "/tmp/acng-slow", "/tmp/victim.json"));
+acngTestRefuseUnlessThrowaway(array("/boot/config", "/dev/log", "/etc/libvirt", "/mnt", "/var/lib/appdata.cleanup.ng", "/var/lib/docker", "/var/log/plugins", "/var/log/syslog", "/usr/local/emhttp", "/tmp/acng-bin", "/tmp/acng-pool", "/tmp/acng-slow", "/tmp/victim.json"));
 $ca = (string)getenv("ACNG_TEST_CA_HELPERS");
 if ( ! is_file($ca) ) { fwrite(STDERR, "ACNG_TEST_CA_HELPERS must name Community Applications' include/helpers.php\n"); exit(2); }
 require $ca;
@@ -19,13 +19,14 @@ function wipe($dir) { if ( is_dir($dir) || is_link($dir) ) proc_close(proc_open(
 function paths(...$configs) { return implode("", $configs); }
 function cfg($type, $target, $value) { return "  <Config Name=\"x\" Target=\"$target\" Default=\"\" Mode=\"rw\" Description=\"\" Type=\"$type\" Display=\"always\" Required=\"false\" Mask=\"false\">$value</Config>\n"; }
 function template($name, $configs) { return "<?xml version=\"1.0\"?>\n<Container version=\"2\">\n" . ( $name === null ? "" : "  <Name>$name</Name>\n" ) . "  <Repository>x/y</Repository>\n$configs</Container>\n"; }
-function logged($do) {   // the line $do sends to the system log
+function logged($do) {   // the lines $do sends to the system log
   $syslog = stream_socket_server("udg:///dev/log", $errno, $error, STREAM_SERVER_BIND);
   $do();
   stream_set_blocking($syslog, false);
-  $line = (string)stream_socket_recvfrom($syslog, 65535);
+  $lines = "";
+  while ( ($line = (string)stream_socket_recvfrom($syslog, 65535)) !== "" ) $lines .= "$line\n";
   fclose($syslog); unlink("/dev/log");
-  return $line;
+  return $lines;
 }
 
 $tpl = "/boot/config/plugins/dockerMan/templates-user";
@@ -227,9 +228,9 @@ check("scan: nor one a container reaches through a link the array no longer hold
 $delete = array("action" => "deleteAppdata", "folders" => array("$A/old"));
 $reply = post($delete, $array);
 check("delete: a folder a container maps through /mnt/user0 is refused", is_file("$A/old/live.db") && strpos($reply, "\napp is installed and uses this folder, so it was kept.\nWhat to do: To delete it, remove app, or its mapping, first.") !== false, $reply);
-$reply = post($delete, $media);
+$line = logged(function() use (&$reply, $delete, $media) { $reply = post($delete, $media); });
 clearstatcache();
-check("delete: a folder goes once no container maps it", ! file_exists("$A/old") && $reply === "deleted", $reply);
+check("delete: a folder goes once no container maps it, and the log names it", ! file_exists("$A/old") && $reply === "deleted" && strpos($line, "deleted folder $A/old\n") !== false, $reply . $line);
 @mkdir("$A/old", 0755);
 wipe("/mnt/user0");
 $tank = $media + array("Plex" => "/mnt/tank:/media");
@@ -368,6 +369,18 @@ foreach ( array("docker.cfg" => "Unraid's Docker settings can't be read, so the 
   if ( $cfg === "docker.cfg" ) { unlink("/boot/config/$cfg"); $refuses("no $cfg", str_replace("'", "&#039;", $answer), $answer); }
   put("/boot/config/$cfg", $kept);
 }
+put("$tpl/my-a.xml", template("a", ""));
+$line = logged(function() use (&$reply, $tpl) { $reply = post(array("action" => "deleteTemplates", "files" => array("$tpl/my-a.xml")), array()); });
+check("template delete: when every one goes, the reply counts them and the log has nothing else", $reply === "deleted 1" && ! file_exists("$tpl/my-a.xml") && strpos($line, "deleted template my-a.xml\n") !== false && substr_count($line, "\n") === 1, $reply . $line);
+foreach ( array("a", "b") as $name ) put("$tpl/my-$name.xml", template($name, ""));
+$line = logged(function() use (&$reply, $tpl) { $reply = post(array("action" => "deleteTemplates", "files" => array("$tpl/my-a.xml", "$tpl/my-db.xml", "$tpl/my-b.xml")), array("db" => "/srv:/srv")); });
+check("template delete: an installed app's stays, the others go", glob("$tpl/my-?.xml") === array() && is_file("$tpl/my-db.xml") && strpos($reply, "refused 1 of 3:\nmy-db.xml\nIt is gone, or its app is installed now") === 0, $reply);
+check("template delete: the log names each one that went, and the one that didn't", substr_count($line, "deleted template ") === 2 && strpos($line, "deleted template my-a.xml\n") !== false && strpos($line, "deleted template my-b.xml\n") !== false && strpos($line, "refused/failed template delete: my-db.xml ") !== false, $line);
+$scan = "Jan  1 00:00:00 Tower appdata.cleanup.ng[1]: scan - templates=150";
+put("/var/log/syslog", "$scan\n" . str_repeat("Jan  1 00:00:01 Tower appdata.cleanup.ng[2]: deleted template my-app.xml\n", 150));
+$reply = post(array("action" => "captureDiagnostics"), array());
+check("diagnostics: after 150 templates went at once, the scan before them is still in it", strpos($reply, "  $scan\n") !== false && substr_count($reply, "deleted template my-app.xml") === 150, $reply);
+unlink("/var/log/syslog");
 $ignoreList = "/boot/config/plugins/appdata.cleanup.ng/ignore.list";
 @mkdir(dirname($ignoreList), 0755, true);
 symlink("/sys/kernel/uevent_seqnum", $ignoreList);   // it gives less than its size says, as a file does on a failing flash drive
@@ -705,9 +718,9 @@ foreach ( $refusals as $path => $reason ) {
   $reply = $delete($path);
   check("delete: " . json_encode($path) . " is refused, saying why", is_file("$A/real/deep/db") && is_file("/mnt/user/other/film.mkv") && strpos($reply, "refused 1 of 1:\n$reason") === 0, $reply);
 }
-$reply = $delete("$A/real");
+$line = logged(function() use (&$reply, $delete, $A) { $reply = $delete("$A/real"); });
 clearstatcache();
-check("link: a folder goes when only the share is a link", $reply === "deleted" && ! file_exists("/mnt/tank/appdata/real") && is_link($A), $reply);
+check("link: a folder goes when only the share is a link, and the log says where it was", $reply === "deleted" && ! file_exists("/mnt/tank/appdata/real") && is_link($A) && strpos($line, "deleted folder /mnt/tank/appdata/real\n") !== false, $reply . $line);
 unlink($A);
 put("/mnt/tank/other/real/db", "x");
 symlink("/mnt/tank/other", $A);
@@ -793,9 +806,10 @@ foreach ( $names as $odd => $other ) {
   check("name: $shown is what the ignored row says", strpos($page, "<span class='acng-ipath'>" . htmlspecialchars($shown, ENT_QUOTES) . "</span>") !== false, $page);
   $reply = post(array("action" => "unignorePath", "path" => preg_match("/class='acng-unignore' data-path='([^']*)'/", $page, $m) ? $m[1] : ""), array());
   check("name: $shown is offered again", $reply === "ok" && isset($rows()[$shown]), $reply);
-  $reply = $delete($row["box"]);
+  $line = logged(function() use (&$reply, $delete, $row) { $reply = $delete($row["box"]); });
   clearstatcache();
   check("name: $shown is deleted, and only that", $reply === "deleted" && ! file_exists("$A/$odd") && is_file("$A/$other/db"), $reply);
+  check("name: $shown has its exact name in the log", strpos($line, "deleted folder $A/$odd\n") !== false, $line);
 }
 
 // rm stops part-way: the reply says so, and the row that stays shows the size of what is left
@@ -804,10 +818,11 @@ put("$A/busy/keep/big.bin", str_repeat("x", 90000));
 $size = $rows()["$A/busy"]["size"] ?? "";
 put("/tmp/acng-bin/rm", "#!/bin/sh\n" . trim((string)shell_exec("command -v rm")) . " -f \"\$2/keep/big.bin\"\necho \"rm: cannot remove '\$2/keep/db': Device or resource busy\"\nexit 1\n");
 chmod("/tmp/acng-bin/rm", 0755);
-$reply = $delete("$A/busy");
+$line = logged(function() use (&$reply, $delete, $A) { $reply = $delete("$A/busy"); });
 unlink("/tmp/acng-bin/rm");
 $left = $rows()["$A/busy"]["size"] ?? "";
 check("delete: one that stops part-way says so, and the size is measured again", strpos($reply, "refused 0 of 1:\n$A/busy\nNot fully deleted.\n- rm: cannot remove") === 0 && $size !== "" && $left !== "" && $left !== $size, "$reply $size $left");
+check("delete: and the log doesn't call it deleted", strpos($line, "refused/failed delete: $A/busy Not fully deleted.") !== false && strpos($line, "deleted folder") === false, $line);
 wipe($A);
 
 // The tree under a row, through the real tree.php: each item's attributes, its link and its text, or the one note
