@@ -2,7 +2,7 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
-## Unreleased
+## 2027.01.01.1 (beta)
 
 - Improved: Folders named in your User Scripts or in Mover Tuning's settings are no longer offered
 - Fixed: A folder that is a Btrfs subvolume can be deleted

@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "appdata.cleanup.ng">
 <!ENTITY author    "chodeus">
-<!ENTITY version   "2026.12.31.1">
-<!ENTITY md5       "9349c4f55913d7110d3d19920e075e25">
+<!ENTITY version   "2027.01.01.1">
+<!ENTITY md5       "63aeacf7857e5837412962994dafd6a9">
 <!ENTITY launch    "Settings/CleanUpAppdata">
 <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
 <!ENTITY github    "chodeus/appdata.cleanup.ng">
@@ -15,6 +15,12 @@
 <CHANGES>
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
+
+###2027.01.01.1
+- Improved: Folders named in your User Scripts or in Mover Tuning's settings are no longer offered
+- Fixed: A folder that is a Btrfs subvolume can be deleted
+- Fixed: Nothing is deleted from a folder that has a read-only Btrfs snapshot in it
+- Fixed: The Delete Selected Templates button stays grey until a template is ticked
 
 ###2026.12.31.1
 - New: Browse a listed folder and preview its files before you delete it (Joly0)
