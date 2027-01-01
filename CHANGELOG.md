@@ -2,7 +2,7 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
-## Unreleased
+## 2027.01.01.2 (beta)
 
 - New: Each deleted folder and template is named in Unraid's system log
 - Improved: Browse, Ignore and Offer again are clear buttons, and the keyboard reaches all three
