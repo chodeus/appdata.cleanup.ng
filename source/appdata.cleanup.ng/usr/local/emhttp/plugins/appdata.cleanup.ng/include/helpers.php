@@ -496,7 +496,7 @@ function appdataCleanupNgBuildDiagnostics() {
   $out[] = "";
   $out[] = "[recent log: appdata.cleanup.ng]";
   $log = array();
-  @exec("grep -F 'appdata.cleanup.ng' /var/log/syslog 2>/dev/null | tail -100",$log);
+  @exec("grep -F 'appdata.cleanup.ng' /var/log/syslog 2>/dev/null | tail -200",$log);
   if ( empty($log) ) {
     $out[] = "  (no recent entries - open the page once to generate a scan line)";
   } else {

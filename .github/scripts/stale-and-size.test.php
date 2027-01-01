@@ -369,14 +369,17 @@ foreach ( array("docker.cfg" => "Unraid's Docker settings can't be read, so the 
   if ( $cfg === "docker.cfg" ) { unlink("/boot/config/$cfg"); $refuses("no $cfg", str_replace("'", "&#039;", $answer), $answer); }
   put("/boot/config/$cfg", $kept);
 }
+put("$tpl/my-a.xml", template("a", ""));
+$line = logged(function() use (&$reply, $tpl) { $reply = post(array("action" => "deleteTemplates", "files" => array("$tpl/my-a.xml")), array()); });
+check("template delete: when every one goes, the reply counts them and the log has nothing else", $reply === "deleted 1" && ! file_exists("$tpl/my-a.xml") && strpos($line, "deleted template my-a.xml\n") !== false && substr_count($line, "\n") === 1, $reply . $line);
 foreach ( array("a", "b") as $name ) put("$tpl/my-$name.xml", template($name, ""));
 $line = logged(function() use (&$reply, $tpl) { $reply = post(array("action" => "deleteTemplates", "files" => array("$tpl/my-a.xml", "$tpl/my-db.xml", "$tpl/my-b.xml")), array("db" => "/srv:/srv")); });
 check("template delete: an installed app's stays, the others go", glob("$tpl/my-?.xml") === array() && is_file("$tpl/my-db.xml") && strpos($reply, "refused 1 of 3:\nmy-db.xml\nIt is gone, or its app is installed now") === 0, $reply);
 check("template delete: the log names each one that went, and the one that didn't", substr_count($line, "deleted template ") === 2 && strpos($line, "deleted template my-a.xml\n") !== false && strpos($line, "deleted template my-b.xml\n") !== false && strpos($line, "refused/failed template delete: my-db.xml ") !== false, $line);
-$scan = "Jan  1 00:00:00 Tower appdata.cleanup.ng[1]: scan - templates=60";
-put("/var/log/syslog", "$scan\n" . str_repeat("Jan  1 00:00:01 Tower appdata.cleanup.ng[2]: deleted template my-app.xml\n", 60));
+$scan = "Jan  1 00:00:00 Tower appdata.cleanup.ng[1]: scan - templates=150";
+put("/var/log/syslog", "$scan\n" . str_repeat("Jan  1 00:00:01 Tower appdata.cleanup.ng[2]: deleted template my-app.xml\n", 150));
 $reply = post(array("action" => "captureDiagnostics"), array());
-check("diagnostics: after 60 templates went at once, the scan before them is still in it", strpos($reply, "  $scan\n") !== false && substr_count($reply, "deleted template my-app.xml") === 60, $reply);
+check("diagnostics: after 150 templates went at once, the scan before them is still in it", strpos($reply, "  $scan\n") !== false && substr_count($reply, "deleted template my-app.xml") === 150, $reply);
 unlink("/var/log/syslog");
 $ignoreList = "/boot/config/plugins/appdata.cleanup.ng/ignore.list";
 @mkdir(dirname($ignoreList), 0755, true);

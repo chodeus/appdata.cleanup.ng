@@ -196,13 +196,12 @@ case "deleteTemplates":
   }
   $staleFiles = array();
   foreach ( appdataCleanupNgStaleTemplates(array_keys($containers)) as $t ) $staleFiles[$t['file']] = true;
-  $n = 0; $refusedTpl = array();
+  $refusedTpl = array();
   foreach ( $files as $f ) {
     $f = (string)$f;
     if ( appdataCleanupNgHasControlChars($f) ) { $refusedTpl[] = appdataCleanupNgExplain("(invalid template path)","The page sent a path with control characters","Reload the page and try again"); continue; }
     if ( ! isset($staleFiles[$f]) ) { $refusedTpl[] = appdataCleanupNgExplain(basename($f),"It is gone, or its app is installed now","Reload the page"); continue; }
     if ( ! appdataCleanupNgDeleteTemplate($f) ) { $refusedTpl[] = appdataCleanupNgExplain(basename($f),"Delete failed","Check the System Log, then try again"); continue; }
-    $n++;
     appdataCleanupNgLog("deleted template ".basename($f));
   }
   if ( $refusedTpl ) {
@@ -210,7 +209,7 @@ case "deleteTemplates":
     echo "refused ".count($refusedTpl)." of ".count($files).":\n".implode("\n\n",$refusedTpl);
     break;
   }
-  echo "deleted ".$n;
+  echo "deleted ".count($files);
   break;
 
 
