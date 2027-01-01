@@ -2,6 +2,13 @@
 
 ALWAYS VERIFY THE FOLDERS THE PLUGIN OFFERS BEFORE DELETING
 
+## Unreleased
+
+- Improved: Folders named in your User Scripts or in Mover Tuning's settings are no longer offered
+- Fixed: A folder that is a Btrfs subvolume can be deleted
+- Fixed: Nothing is deleted from a folder that has a read-only Btrfs snapshot in it
+- Fixed: The Delete Selected Templates button stays grey until a template is ticked
+
 ## 2026.12.31.1 (beta)
 
 - New: Browse a listed folder and preview its files before you delete it (Joly0)
