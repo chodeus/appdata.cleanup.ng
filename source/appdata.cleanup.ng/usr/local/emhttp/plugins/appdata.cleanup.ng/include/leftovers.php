@@ -27,12 +27,12 @@ function appdataCleanupNgWithoutBorrowed($folders) {
   },ARRAY_FILTER_USE_BOTH);
 }
 
-# the folders right under the appdata share, canonical path => name and path
-function appdataCleanupNgTopFolders() {
+# the folders right in the $places where the appdata share is, canonical path => name and path
+function appdataCleanupNgTopFolders($places) {
   $folders = array();
-  foreach ( appdataCleanupNgAppdataRoots() as $root ) {
-    foreach ( @scandir($root) ?: array() as $name ) {
-      if ( $name[0] !== "." ) $folders += array(appdataCleanupNgCanon($root."/".$name) => array("Name"=>$name,"HostDir"=>$root."/".$name));
+  foreach ( $places as $place ) {
+    foreach ( @scandir($place) ?: array() as $name ) {
+      if ( $name[0] !== "." ) $folders += array(appdataCleanupNgCanon($place."/".$name) => array("Name"=>$name,"HostDir"=>$place."/".$name));
     }
   }
   return $folders;

@@ -124,19 +124,32 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   if ( $vms === null ) return null;
   $stacks = appdataCleanupNgStacks($why);
   if ( $stacks === null ) return null;
+  $names = appdataCleanupNgFolderNames();
+  $why = appdataCleanupNgSettingsRefusal("The User Scripts","which folders they use");
+  $scripts = appdataCleanupNgUserScripts($names);
+  if ( $scripts === null ) return null;
+  $why = appdataCleanupNgSettingsRefusal("Mover Tuning's settings","which folders it uses");
+  $moverTuning = appdataCleanupNgMoverTuningPaths($names);
+  if ( $moverTuning === null ) return null;
   $users = array();
-  $add = function($name,$paths,$problem,$next) use (&$users) {
-    $users[] = array("name"=>(string)$name,"paths"=>appdataCleanupNgAbsolutePaths($paths),"problem"=>$problem,"next"=>$next);
+  # $list is name => host paths; %s in the texts stands for the name
+  $add = function($list,$called,$problem,$next) use (&$users) {
+    foreach ( $list as $name => $paths ) {
+      $user = str_replace("%s",$name,array("name"=>$called,"problem"=>$problem,"next"=>$next));
+      $users[] = $user + array("paths"=>appdataCleanupNgAbsolutePaths($paths));
+    }
   };
   # before the containers: one that a stack made comes back until the stack is gone
-  foreach ( $stacks as $name => $paths ) $add($name,$paths,"A Compose stack uses this folder, so it was kept","To delete it, remove the stack, or its mapping, in Compose Manager first");
-  foreach ( $containers as $name => $paths ) $add($name,$paths,$name." is installed and uses this folder, so it was kept","To delete it, remove ".$name.", or its mapping, first");
-  foreach ( $volumes as $name => $paths ) $add($name." (Docker volume)",$paths,"The Docker volume ".$name." uses this folder, so it was kept","If nothing needs that volume any more, run docker volume rm ".$name.", then try again");
-  foreach ( $vms as $name => $paths ) $add($name." (VM)",$paths,"The VM ".$name." uses this folder, so it was kept","To delete it, remove the VM, or change its settings, first");
-  $add("Docker",array($docker['DOCKER_IMAGE_FILE']),"Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
+  $add($stacks,"%s","A Compose stack uses this folder, so it was kept","To delete it, remove the stack, or its mapping, in Compose Manager first");
+  $add($containers,"%s","%s is installed and uses this folder, so it was kept","To delete it, remove %s, or its mapping, first");
+  $add($volumes,"%s (Docker volume)","The Docker volume %s uses this folder, so it was kept","If nothing needs that volume any more, run docker volume rm %s, then try again");
+  $add($vms,"%s (VM)","The VM %s uses this folder, so it was kept","To delete it, remove the VM, or change its settings, first");
+  $add(array(array($docker['DOCKER_IMAGE_FILE'])),"Docker","Docker keeps its own storage in it","Change where Docker keeps it in Settings, Docker, first");
   $places = array($service['IMAGE_FILE'] ?? "",$service['DOMAINDIR'] ?? "",$service['MEDIADIR'] ?? "",$service['VIRTIOISO'] ?? "");
-  $add("VM service",$places,"The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
-  foreach ( array_keys($ignored) as $path ) $add("The ignore list",array($path),$path." is on the ignore list","Take it off that list first, if nothing needs it");
+  $add(array($places),"VM service","The VM service keeps its own storage in it","Change where it keeps it in Settings, VM Manager, first");
+  $add($scripts,"%s (User Script)","The User Script %s names this folder, so it was kept","To delete it, remove the script, or take this folder out of it, in User Scripts first");
+  $add(array($moverTuning),"Mover Tuning","Mover Tuning's settings name this folder, so it was kept","To delete it, take the path out of Mover Tuning's settings first");
+  foreach ( array_keys($ignored) as $path ) $add(array($path=>array($path)),"The ignore list","%s is on the ignore list","Take it off that list first, if nothing needs it");
   return $users;
 }
 

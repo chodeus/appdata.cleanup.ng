@@ -48,10 +48,14 @@ A folder isn't offered while one of these uses it, something in it, or a folder 
   `device` option, `docker volume rm <name>` removes the volume and leaves the folder.
   With any other volume, its data can be deleted too
 - Docker's and the VM service's own storage
+- a script in User Scripts, or Mover Tuning's settings, that names the folder. The folder of
+  an app you removed isn't offered either while a script still names it. In a script that
+  works through a list of names, every name in the script counts
 
-If one of these can't be read, nothing is offered. It can't check other plugins, scripts,
-or stacks you took down in Portainer or Dockge. Apps that can open all of appdata, like a
-file manager, are named above the list instead.
+If one of these can't be read, nothing is offered. It can't check other plugins, other
+scripts, or stacks you took down in Portainer or Dockge. Scripts are read, not run: a folder
+that a script names in an unusual way, or only finds as it runs, can still be offered. Apps
+that can open all of appdata, like a file manager, are named above the list instead.
 
 ## Status — what's still being verified
 

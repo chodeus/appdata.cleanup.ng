@@ -10,6 +10,7 @@ require_once("/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerCli
 require_once("/usr/local/emhttp/plugins/community.applications/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/helpers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/inuse.php");
+require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/scripts.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/leftovers.php");
 require_once("/usr/local/emhttp/plugins/appdata.cleanup.ng/include/zfsdestroy.php");
 
@@ -37,7 +38,7 @@ case 'getOrphanAppdata':
   $named = appdataCleanupNgTemplateFolders($all_files);
   $availableVolumes = appdataCleanupNgWithoutNested(appdataCleanupNgFree(appdataCleanupNgWithoutBorrowed($named),$inUse));
   # the other folders in the appdata share that nothing uses: listed only when asked for, as no template says what they are
-  $unknown = appdataCleanupNgFree(appdataCleanupNgTopFolders(),$inUse + $named);
+  $unknown = appdataCleanupNgFree(appdataCleanupNgTopFolders(appdataCleanupNgAppdataRoots()),$inUse + $named);
   $fsOrphans = getPost("fsscan","no") === "yes" ? $unknown : array();
 
   # log one line per scan so "nothing showed up" is diagnosable without UI noise

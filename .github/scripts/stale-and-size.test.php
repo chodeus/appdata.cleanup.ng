@@ -38,7 +38,7 @@ put("$tpl/my-Plex.xml", template("Plex", cfg("Path", "/config", "$A/plex")));
 put("$tpl/my-solo.xml", template("solo", cfg("Path", "/config", "$A/solo")));
 put("$tpl/my-multi.xml", template("multi", paths(cfg("Variable", "TZ", "UTC"), cfg("Path", "/data", "/mnt/user/media"), cfg("Path", "/cache", "$A/multi-cache"), cfg("Path", "/config", "$A/multi"))));
 put("$tpl/my-fallback.xml", template("fallback", paths(cfg("Path", "/data", "$A/first/data"), cfg("Path", "/other", "$A/second"))));
-put("$tpl/my-nopath.xml", template("nopath", paths(cfg("Variable", "TZ", "UTC"), cfg("Variable", "APPDIR", "$A/varonly"))));
+put("$tpl/my-nopath.xml", template("nopath", paths(cfg("Path", "", "$A/notarget"), cfg("Variable", "APPDIR", "$A/varonly"))));   // Unraid maps no path without a container side
 put("$tpl/my-noconfig.xml", template("noconfig", ""));
 put("$tpl/my-noname.xml", template(null, cfg("Path", "/config", "$A/noname")));
 put("$tpl/my-broken.xml", "<Container><Name>broken</Name>");
@@ -52,7 +52,7 @@ $expected = array(
   "solo" => array("$A/solo", "my-solo.xml"),
 );
 ksort($stale);
-check("stale templates: installed, nameless and broken ones left out; a /config path wins, else the first appdata path", $stale === $expected, json_encode($stale));
+check("stale templates: installed, nameless and broken ones left out; a /config path wins, else the first appdata path the app would get", $stale === $expected, json_encode($stale));
 check("stale templates: a row for each", substr_count($list = appdataCleanupNgStaleList(array("plex")), "class='staletpl'") === count($expected), $list);
 $none = appdataCleanupNgStaleList(array_merge(array("plex"), array_keys($expected)));
 check("stale templates: with every other one installed, the page doesn't claim it for the nameless and broken ones", strip_tags($none) === "No templates of removed apps found.", $none);
@@ -136,6 +136,7 @@ function dockerCfg($appdata, $storage = "/mnt/user/system/docker/docker.img") { 
 dockerCfg($A);
 require "$plugins/dynamix.docker.manager/include/DockerClient.php";
 require dirname($helpers) . "/inuse.php";
+require dirname($helpers) . "/scripts.php";
 putenv("ACNG_DOCKER=" . json_encode(array("/x" => '{"message":"page not found"}')));
 check("docker: an error reply is no answer", appdataCleanupNgDockerGet("/x") === null);
 $docker = array();   // a line for Docker to send instead of the usual one, by URL; null when it can't be reached
@@ -271,7 +272,7 @@ foreach ( array($A, "/mnt/cache/appdata") as $view ) {
   }
 }
 
-// What else uses folders in appdata: a Docker volume (also one no container has), a VM, Docker's and the VM service's own storage
+// What else uses folders in appdata: a Docker volume (also one no container has), a VM, Docker's and the VM service's own storage, a User Script, Mover Tuning
 wipe($tpl); wipe($A); wipe("/mnt/user0");
 unlink("/var/log/plugins/compose.manager.plg");
 $vms = "/etc/libvirt/qemu";
@@ -279,7 +280,20 @@ $users = array(   // folder => what a delete of it says
   "media/deep" => "backup is installed and uses this folder", "vol dev" => "The Docker volume app_config uses this folder", "plugged" => "The Docker volume by_plugin uses this folder", "upper" => "The Docker volume layers uses this folder", "low, x=1" => "The Docker volume layers uses this folder",
   "Ann's VM, v2" => "The VM Home Assistant uses this folder", "shared" => "The VM Home Assistant uses this folder", "second" => "The VM Home Assistant uses this folder", "a, b" => "The VM Home Assistant uses this folder",
   "docker" => "Docker keeps its own storage in it", "libvirt" => "The VM service keeps its own storage in it", "domains" => "The VM service keeps its own storage in it", "isos" => "The VM service keeps its own storage in it", "drivers" => "The VM service keeps its own storage in it",
+  "scripted" => "The User Script Nightly backup names this folder", "twice" => "The User Script Nightly backup names this folder", "my, scripts" => "The User Script copied names this folder", "mover" => "Mover Tuning's settings name this folder", "mover: list" => "Mover Tuning's settings name this folder",
 );
+$scripts = "/boot/config/plugins/user.scripts/scripts";
+$mover = "/boot/config/plugins/ca.mover.tuning";
+foreach ( array("user.scripts", "ca.mover.tuning") as $plugin ) put("/var/log/plugins/$plugin.plg", "");
+put("$scripts/nightly/script", "#!/bin/bash\r\nBASE=\"$A\"   # everything\r\ntar czf /mnt/user/backup/all.tgz \$BASE\r\ncp -a \$BASE/. /mnt/user/backup\r\ntar czf /mnt/user/backup/one.tgz \"\$BASE/scripted\"\r\n");
+put("$scripts/nightly/name", "Nightly backup\n");
+put("$scripts/nightly2/script", "for app in twice; do du -s $A/\$app; done\n");
+put("$scripts/nightly2/name", "Nightly backup");
+put("$scripts/copied/script", "#!/bin/bash\npython3 '$A/my, scripts/run.py'\n");
+put("$scripts/draft/description", "no script yet, it will use $A/left");
+put("$mover/ca.mover.tuning.cfg", "beforeScript=\"/mnt/cache/appdata/mover/start.sh\"\nafterScript=\"\"");
+put("$mover/shareOverrideConfig/media.cfg", "filelistf=\"yes\"\nfilelistv=\"$A/mover: list/keep.txt\"\n");
+put("$mover/notes.txt", "$A/left\n");
 $domainCfg = function($service, $domains = "/mnt/user/appdata/domains/") use ($A) { put("/boot/config/domain.cfg", "SERVICE=\"$service\"\nIMAGE_FILE=\"$A/libvirt/libvirt.img\"\nDOMAINDIR=\"$domains\"\nMEDIADIR=\"$A/isos/\"\nVIRTIOISO=\"$A/drivers/virtio-win.iso\"\n"); };
 $domainCfg("enable");
 dockerCfg($A, "$A/docker/docker.img");
@@ -299,11 +313,23 @@ check("scan: of the folders templates name, only the one nothing uses is offered
 wipe($tpl);
 $line = logged(function() use (&$list, $media) { $list = scan($media, "yes"); });
 check("scan: nor does the filesystem scan offer one of them", $list === array($reach("Home Assistant (VM)"), $unsaved[0], "$A/left"), json_encode($list));
-check("scan: the log names what else than containers uses folders in appdata", strpos($line, "also_in_use_by=app_config (Docker volume) + by_plugin (Docker volume) + layers (Docker volume) + Home Assistant (VM) + Docker + VM service, offered=0, fs_offered=1") !== false, $line);
+check("scan: the log names what else than containers uses folders in appdata", strpos($line, "also_in_use_by=app_config (Docker volume) + by_plugin (Docker volume) + layers (Docker volume) + Home Assistant (VM) + Docker + VM service + copied (User Script) + Nightly backup (User Script) + Mover Tuning, offered=0, fs_offered=1") !== false, $line);
 foreach ( $users as $folder => $reason ) {
   $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/$folder")), $media);
   check("delete: $folder is refused, saying what uses it", is_file("$A/$folder/live.db") && strpos($reply, $reason) !== false, $reply);
 }
+// A pool that is left out of the user shares: /mnt/user doesn't show its folders
+$apart = "/mnt/fast/appdata/apart";
+put("$apart/live.db", "x");
+put("$tpl/my-apart.xml", template("apart", cfg("Path", "/config", $apart)));
+$list = scan($media);
+check("scan: a folder that only a pool has is offered", in_array($apart, $list, true), json_encode($list));
+put("$scripts/list/script", "for app in apart; do du -s /mnt/fast/appdata/\$app; done\n");
+$list = scan($media);
+check("scan: it isn't when a User Script has its name in a list", ! in_array($apart, $list, true), json_encode($list));
+$reply = post(array("action" => "deleteAppdata", "folders" => array($apart)), $media);
+check("delete: and then it is refused", is_file("$apart/live.db") && strpos($reply, "The User Script list names this folder") !== false, $reply);
+unlink("$tpl/my-apart.xml"); wipe("$scripts/list"); wipe("/mnt/fast");
 // Something that decides "in use" can't be read: nothing is offered and nothing is deleted. Stale templates need only the containers
 $scanAll = array("action" => "getOrphanAppdata", "fsscan" => "yes", "stale" => "yes");
 $refuses = function($what, $page, $answer, $templates = true) use ($A, $scanAll) {
@@ -350,6 +376,37 @@ $refuses("the ignore list can't be read", str_replace("'", "&#039;", $answer), $
 $reply = post(array("action" => "ignorePath", "path" => "$A/left"), array());
 check("ignore: a list that can't be read isn't replaced", $reply === "failed" && is_link($ignoreList), $reply);
 unlink($ignoreList);
+// So may a User Script, or Mover Tuning's settings for one share
+$answer = "The User Scripts can't be read, so the plugin can't tell which folders they use.";
+mkdir("$scripts/failing");
+symlink("/sys/kernel/uevent_seqnum", "$scripts/failing/script");
+$refuses("a User Script can't be read", str_replace("'", "&#039;", $answer), $answer);
+unlink("$scripts/failing/script");
+put("$scripts/failing/script", "ls $A\ncd " . str_repeat("x", 1100000));
+$refuses("a User Script is too much for a search", str_replace("'", "&#039;", $answer), $answer);
+wipe("$scripts/failing");
+$unlisted = function($what, $folder) use ($refuses, &$answer) {   // root can list every folder
+  chmod($folder, 0700);
+  posix_seteuid(65534);
+  $refuses("$what can't be listed", str_replace("'", "&#039;", $answer), $answer);
+  posix_seteuid(0);
+  chmod($folder, 0755);
+};
+$unlisted("the folder of the User Scripts", $scripts);
+$unlisted("the folder of one User Script", "$scripts/copied");
+$answer = "Mover Tuning's settings can't be read, so the plugin can't tell which folders it uses.";
+$unlisted("the folder of Mover Tuning's settings for shares", "$mover/shareOverrideConfig");
+symlink("/sys/kernel/uevent_seqnum", "$mover/shareOverrideConfig/tv.cfg");
+$refuses("Mover Tuning's settings can't be read", str_replace("'", "&#039;", $answer), $answer);
+unlink("$mover/shareOverrideConfig/tv.cfg");
+foreach ( array($scripts, "$mover/shareOverrideConfig") as $folder ) rename($folder, "$folder.away");
+$list = scan($media, "yes");
+check("scan: User Scripts without a script and Mover Tuning without settings for a share block nothing", in_array("$A/left", $list, true) && in_array("$A/scripted", $list, true), json_encode($list));
+foreach ( array($scripts, "$mover/shareOverrideConfig") as $folder ) rename("$folder.away", $folder);
+foreach ( str_split("ebdac") as $name ) put("$scripts/z$name/script", "");
+$found = array_keys(appdataCleanupNgUserScripts(array()));
+check("scripts: by their folder's name, whatever order the disk has them in", array_slice($found, -5) === array("za", "zb", "zc", "zd", "ze"), json_encode($found));
+foreach ( array("user.scripts", "ca.mover.tuning") as $plugin ) unlink("/var/log/plugins/$plugin.plg");   // uninstalled: their files stay, and from here on count for nothing
 // A stack that can't be read whole may use any folder
 put("/var/log/plugins/compose.manager.plg", "");
 $compose("\${MISSING?}:/data");
@@ -402,7 +459,7 @@ rmdir($vms);
 $domainCfg("disable");
 $list = scan($media, "yes");
 $several = "\u{26A0} The plugin can't tell what these are. Look inside before you delete one.";
-check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($several, "$A/Ann's VM, v2", "$A/a, b", "$A/left", "$A/low, x=1", "$A/plugged", "$A/second", "$A/shared", "$A/upper", "$A/vol dev"), json_encode($list));
+check("scan: with the VM service off, its own folders are still in use, while its VMs can't be known", $list === array($several, "$A/Ann's VM, v2", "$A/a, b", "$A/left", "$A/low, x=1", "$A/mover", "$A/mover: list", "$A/my, scripts", "$A/plugged", "$A/scripted", "$A/second", "$A/shared", "$A/twice", "$A/upper", "$A/vol dev"), json_encode($list));
 $docker = array("/containers/json?all=1" => '[{"Names":["/web/db","/db"],"Mounts":[]}]', "/volumes" => '{"Volumes":null,"Warnings":null}');   // --link gives db a second name
 $reply = post($scanAll, array());
 check("stale templates: an installed container is known by its own name", strpos($reply, "No templates of removed apps found.") !== false, $reply);
@@ -410,7 +467,161 @@ check("scan: with no volumes at all, folders are offered", strpos($reply, "value
 $reply = post(array("action" => "getOrphanAppdata"), array());
 check("stale templates: listed only when asked for", strpos($reply, "acng-templates") === false, $reply);
 $docker = array();
-wipe($tpl); wipe($A); wipe("/etc/libvirt"); unlink("/boot/config/domain.cfg");
+wipe($tpl); wipe($A); wipe("/etc/libvirt"); unlink("/boot/config/domain.cfg"); wipe(dirname($scripts)); wipe($mover);
+// The ways a script names a folder: the script => the folders in use through it
+$there = array("plex", "sonarr", "tautulli", "binhex-sab", "My App", "My App 2", "Ann's App", "sonarr-old", "node.red", "Kodi", "app1", "app2", "left", "appdata", "appdata-old", "media/bazarr", "media/jackett", "media/Ann's Films");
+$shapes = array(
+  "a plain path" => array("rsync -a $A/plex/ /mnt/user/backup/plex/", "plex"),
+  "a pool's, a disk's and the array's view" => array("cp /mnt/cache/appdata/plex/a /mnt/disk3/appdata/sonarr/b\nls /mnt/user0/appdata/tautulli", "plex, sonarr, tautulli"),
+  "a name with a space, in quotes" => array(". \"$A/My App/run.sh\"", "My App"),
+  "a name with a space, escaped" => array("cp $A/My\\ App/a b", "My App"),
+  "a name with a space, in quotes of its own" => array("cp $A/\"My App\"/a b", "My App"),
+  "a name with another one in it" => array(". \"$A/My App 2/run.sh\"", "My App 2"),
+  "a name with an apostrophe, in quotes" => array("cp \"$A/Ann's App/a\" b", "Ann's App"),
+  "a name with an apostrophe, escaped" => array("cp $A/Ann\\'s\\ App/a b", "Ann's App"),
+  "a command in quotes" => array("bash -c \"tar c $A/plex | gzip > '$A/sonarr/a.gz'\"", "plex, sonarr"),
+  "what docker run maps" => array("docker run -v $A/plex:/config -v \"$A/My App:/app\" --mount type=bind,source=$A/sonarr,target=/data x", "plex, sonarr, My App"),
+  "what docker run maps, a folder with a space in another one" => array("docker run -v \"$A/media/Ann's Films:/films\" x", "media/Ann's Films"),
+  "a mount in quotes" => array("docker run --mount \"type=bind,source=$A/My App,target=/c\" x", "My App"),
+  "a path with = or # behind it, and one before an escaped quote" => array("PAIR=\"$A/plex=/mnt/user/backup/plex\"\nsed 's#$A/sonarr#/config#' a\nsu -c \"bash -c \\\"ls $A/tautulli\\\"\"", "plex, sonarr, tautulli"),
+  "a list of paths" => array("DIRS=($A/plex \"$A/My App\")\nMORE=\"$A/media/Ann's Films\n$A/sonarr\"", "plex, sonarr, My App, media/Ann's Films"),
+  "a wildcard, a redirect and a comment" => array("rm -f $A/plex/logs/*.log 2>$A/sonarr/errors;  # see $A/tautulli", "plex, sonarr, tautulli"),
+  "an option written onto its path" => array("tar -C$A/plex --exclude=$A/sonarr/logs -cf a.tar .", "plex, sonarr"),
+  "a command in backticks, and a path as the key of a list" => array("SIZE=`du -s $A/plex`\ndeclare -A KEEP=([$A/sonarr]=7)", "plex, sonarr"),
+  "slashes escaped, doubled and with a dot between" => array("sed -i 's/\\/mnt\\/user\\/appdata\\/plex/x/' a.conf\nls /mnt/user//appdata//sonarr\nrsync -aR /mnt/cache/./appdata/tautulli b", "plex, sonarr, tautulli"),
+  "bytes that no text has" => array("echo \0\1\ncp $A/pl\0ex/a b", "plex"),
+  "a list in braces" => array("rm -rf $A/{plex,sonarr/logs}/cache", "plex, sonarr"),
+  "something added to a name, in braces" => array("mv $A/sonarr{,-old}", "sonarr, sonarr-old"),
+  "a list in braces in another one" => array("rm -rf $A/{plex/{logs,cache},sonarr}", "plex, sonarr"),
+  "a letter in square brackets" => array("du -s $A/[Pp]lex $A/[KL]*", "plex, Kodi"),
+  "a part of a name and a wildcard" => array("du -s $A/binhex-* $A/My* $A/K* $A/Ann\\'s* $A/*1", "binhex-sab, My App, My App 2, Ann's App, Kodi, app1"),
+  "a path that goes on on the next line, also one that ends as on Windows" => array("cp $A/\\\nplex/a b\nls $A/\\\r\nsonarr", "plex, sonarr"),
+  "a command that goes on on the next lines, which end as on Windows" => array("tar czf a.tgz -C $A \\\r\n  plex \\\r\n  'My App'\r\n", "plex, My App"),
+  "a folder in another one" => array("cp $A/media/bazarr/a b", "media/bazarr"),
+  "folders named like the share, or that only start like it" => array("ls $A/appdata/a\nDEST=appdata-old\nls $A/\$DEST/a", "appdata, appdata-old"),
+  "a folder in another one, with an apostrophe" => array("ls \"$A/media/Ann's Films/a\"", "media/Ann's Films"),
+  "a folder in another one, with an apostrophe, in a command in quotes" => array("bash -c \"ls \\\"$A/media/Ann's Films\\\"\"", "media/Ann's Films"),
+  "a folder in another one, with an apostrophe, escaped" => array("ls $A/media/Ann\\'s\\ Films/a", "media/Ann's Films"),
+  "a path from the pool, the disks or / on" => array("cd /mnt/user && tar czf a.tgz appdata/plex \"appdata/My App\"\ncd /mnt\ndu -s cache/appdata/sonarr\ncd /\ndu -s mnt/user/appdata/tautulli", "plex, sonarr, tautulli, My App"),
+  "a cd to the share" => array("cd $A && tar czf /mnt/user/backup/a.tgz plex ./sonarr/db 'My App'", "plex, sonarr, My App"),
+  "a cd to the share, and names from a loop above it" => array("for app in plex sonarr; do\n  (cd \"$A/\" && tar czf /mnt/user/backup/\$app.tgz ./\$app) || exit 1\ndone", "plex, sonarr"),
+  "a cd to the share in two steps" => array("cd /mnt/user\ncd appdata\ntar czf a.tgz plex", "plex"),
+  "a cd with options" => array("cd -P -- \"$A\" || exit 1\ntar czf a.tgz plex", "plex"),
+  "a cd in a command in quotes" => array("bash -c \"cd \\\"$A\\\" && tar czf a.tgz plex\"", "plex"),
+  "a cd to the share, then one elsewhere: any name in the script" => array("cd $A\nls plex\ncd /mnt/user/films\nls sonarr", "plex, sonarr"),
+  "a pushd to the share" => array("pushd $A > /dev/null\ntar czf a.tgz plex\npopd", "plex"),
+  "a tar from the share, by its long option" => array("tar czf a.tgz --directory=$A ./plex", "plex"),
+  "a tar from the share" => array("BASE=$A\ntar czf a.tgz -C \"\$BASE\" --exclude='plex/logs' My\\ App", "plex, My App"),
+  "a tar from the share, its file behind that" => array("tar -C $A -cf all.tar .\ntar -C $A -czf \"b/\$(date +%F).tgz\" plex", "plex"),
+  "a tar from the share, options with a value of their own in front" => array("tar -C $A --exclude '*.log' -X /boot/skip.txt --file /mnt/user/b/a.tgz -c plex", "plex"),
+  "a tar from the share and from elsewhere" => array("tar czf a.tgz -C $A plex -C /mnt/user/films .", "plex"),
+  "a tar from the share, whose name is in a variable" => array("SHARE=appdata\ntar -cC \"/mnt/user/\$SHARE\" plex | gzip > a.tgz", "plex"),
+  "a tar in a function, and a default for the script's own argument" => array("BASE=\"\${1:-$A}\"\npack() { tar -C \"\$BASE\" -cf \"\$1.tar\" \"\$1\"; }\npack plex", "plex"),
+  "a tar in a container that gets the share" => array("docker run -v $A:/source:ro -v /mnt/user/b:/b x tar czf /b/a.tgz /source/plex", "plex"),
+  "a command in a container that gets the share by --mount" => array("docker run --mount type=bind,source=$A,target=/source x du -s /source/plex", "plex"),
+  "a command in a container that gets the share by --mount=" => array("docker run --mount=type=bind,source=$A,target=/source x du -s /source/plex", "plex"),
+  "an rsync that takes some folders along" => array("rsync -a --include='plex/***' --exclude='*' $A/ b", "plex"),
+  "an rsync that takes some folders along, its options last" => array("rsync -a $A/ b --include='/sonarr/***' --exclude='*'", "sonarr"),
+  "an rsync that takes some folders along, its options in a list" => array("OPTS=(-a --include   '/plex/***'\n  --include=\"My App/***\" \"--include\" \"/sonarr/***\" --exclude='*')\nrsync \"\${OPTS[@]}\" $A/ b", "plex, sonarr, My App"),
+  "an rclone that takes some folders along" => array("rclone sync $A b: --filter '+ /plex/**' --filter '+ My App/**' --filter-from a.txt\ncat > a.txt <<-EOF\n\t+ /sonarr/**\n\t- *\n\tEOF", "plex, sonarr, My App"),
+  "an rsync that reads which folders to take" => array("rsync -a -r --files-from=- $A/ b <<EOF\nplex\nMy App/db\nEOF", "plex, My App"),
+  "an rsync that reads which folders to take, its options last" => array("echo '/sonarr/***' > a.txt\nrsync -a $A/ b --include-from=a.txt --exclude='*'", "sonarr"),
+  "an rsync to a folder in the share that reads what to take" => array("du -s $A\necho plex > a.txt\nrsync -a --files-from=a.txt ./ $A/left/", "left"),
+  "an rclone that takes some folders of another share along" => array("rclone sync /mnt/user/films b: --include '/plex/**'", ""),
+  "a restore of the folders that fit a wildcard" => array("restic restore latest --target / --include \"$A/binhex-*\"", "binhex-sab"),
+  "a variable in single quotes" => array("BASE='$A'\ncp \$BASE/plex/a b", "plex"),
+  "a variable" => array("BASE=$A\ncp \$BASE/plex/a \"\${BASE}/sonarr/b\" \"\$BASE\"/tautulli", "plex, sonarr, tautulli"),
+  "a variable that is called like the share" => array("appdata=\"$A\"\nappdata_dir=$A/\ncp \"\${appdata}/plex/a\" \"\${appdata%/}/sonarr/b\" \${appdata_dir}tautulli", "plex, sonarr, tautulli"),
+  "a variable for a folder in the share" => array("DIR=\"$A/plex\"\nls \"\$DIR/left\"", "plex"),
+  "variables set from one another" => array("POOL=/mnt/cache\nBASE=\$POOL/appdata\nSRC=\$BASE\nFROM=\$SRC\ncp \$FROM/plex/a b", "plex"),
+  "a variable set from another one, both declared" => array("  export POOL='/mnt/cache'; echo\ndeclare -r BASE=\"\$POOL/appdata\" # fast\ncp \$BASE/plex/a b", "plex"),
+  "a variable for the pool" => array("ls /mnt/\$POOL/appdata/plex \${POOL}appdata/sonarr \"\$POOL\"/appdata/left\nBASE=\"\${POOL}/appdata\"\nls \$BASE/tautulli", "plex, sonarr, tautulli, left"),
+  "a variable for the share's name, and one for /mnt" => array("SHARE=appdata\nls /mnt/user/\$SHARE/plex\nMNT=/mnt\nls \$MNT/cache/appdata/sonarr", "plex, sonarr"),
+  "a loop over shares" => array("for share in appdata domains; do rsync -a /mnt/user/\$share/plex b; done\nfor dir in \"$A\" \$(cat more.txt); do ls \"\$dir/sonarr\"; done", "plex, sonarr"),
+  "a list of shares, filled one by one or grown" => array("FROM[0]='$A'\nTO+=('$A')\ncp \"\${FROM[0]}/plex/a\" \"\${TO[0]}/sonarr/b\"", "plex, sonarr"),
+  "Unraid's own variable for the share" => array(". /boot/config/docker.cfg\ncp \"\${DOCKER_APP_CONFIG_PATH}plex/a\" b", "plex"),
+  "Unraid's own setting for the share, read from its file" => array("BASE=\$(grep '^DOCKER_APP_CONFIG_PATH=' /boot/config/docker.cfg | cut -d'\"' -f2)\ncp \"\${BASE}plex/a\" b", "plex"),
+  "a variable that ends in a slash" => array("BASE=\"$A/\"\ncp \${BASE}plex/a \"\${BASE%/}/sonarr/b\"", "plex, sonarr"),
+  "a variable set anywhere on a line" => array("[ -d /mnt/user ] && BASE=$A\ncopy() { local n=1 TO=\$BASE; cp \$TO/plex/a b; }", "plex"),
+  "a variable set from its own old value" => array("BASE=$A\nBASE=\"\$BASE/sonarr\"\nls \$BASE", "sonarr"),
+  "a variable with a default" => array("BASE=\"\${BASE:-$A}\"\ncp \$BASE/plex/a b", "plex"),
+  "a variable set by its default" => array(": \"\${BASE:=$A}\"\ncp \$BASE/plex/a b", "plex"),
+  "a variable that an argument may replace, with a folder in the share" => array("DIR=\"\${1:-$A/plex}\"\ncp \$DIR/a b\ndocker restart sonarr", "plex"),
+  "a variable that an argument may replace" => array("BASE=$A\nBASE=\"\${1:-\$BASE}\"\ncp \$BASE/plex/a b", "plex"),
+  "a variable with another one as its default" => array("FROM=$A\nBASE=\"\${1:-\$FROM}\"\ncp \$BASE/plex/a b", "plex"),
+  "a variable that is emptied in the end" => array("BASE=$A\ncp \$BASE/plex/a b\nBASE=\"\"", "plex"),
+  "a function above the variable it uses" => array("copy() {\n  cp \"\$BASE/plex/a\" b\n}\nBASE=$A\ncopy", "plex"),
+  "a variable below a search for another one" => array("grep -q 'TAG=' a.cfg\nBASE=$A\ncp \$BASE/plex/a 'b'", "plex"),
+  "a variable for one name, and another name elsewhere" => array("APP=\"plex\"\nmkdir -p $A/\$APP/config\ndocker restart sonarr", "plex"),
+  "a variable for a name in capitals, made small" => array("APP=PLEX\ndu -s $A/\${APP,,}", "plex"),
+  "a variable for the name, one after the other" => array("APP=plex; du -s $A/\$APP\nAPP=\"sonarr\"; du -s $A/\$APP", "plex, sonarr"),
+  "a variable with a space in the name, escaped" => array("APP=My\\ App\ndu -s \"$A/\$APP\"", "My App"),
+  "a variable for a part of the name" => array("for app in sab nzbget; do du -s $A/binhex-\$app; done", "binhex-sab"),
+  "names in paths elsewhere, while any name counts" => array("for app in plex; do cp -a $A/\$app \"\${BACKUP}/tautulli\"; done\nls /mnt/disk*/sonarr nas:/left \"/mnt/user/My App/b\" /root/.app2 /root/.xapp1", "plex, sonarr, tautulli, My App, left"),
+  "a variable that counts up" => array("i=1\nwhile [ \$i -lt 3 ]; do du -s $A/app\$i; ((i++)); done", "app1, app2, appdata, appdata-old"),
+  "a loop over names" => array("for app in plex \"My App\" Kodi gone \$1; do du -s \"$A/\$app\"; done", "plex, My App, Kodi"),
+  "a loop over a list" => array("APPS=(\n  plex   # films (old)\n  \"sonarr\"\n)\nfor app in \"\${APPS[@]}\"; do du -s $A/\$app; done", "plex, sonarr"),
+  "a loop over lines" => array("APPS=\"\nplex\nsonarr/logs\n\"\nfor app in \$APPS; do du -s $A/\$app; done", "plex, sonarr"),
+  "a loop over lines written as \\n" => array("echo -e \"plex\\nsonarr\\tleft\" | while read app; do du -s $A/\$app; done", "plex, sonarr, left"),
+  "a loop over the keys of a list" => array("declare -A KEEP=([plex]=7 [sonarr]=14)\nfor app in \"\${!KEEP[@]}\"; do du -s $A/\$app; done", "plex, sonarr"),
+  "a list with a name with a dot, and a file's name" => array("for app in node.red; do tar czf sonarr.tgz -C $A \$app; done", "node.red"),
+  "a list cut at its commas" => array("APPS=\"plex,My App\"\nfor app in \${APPS//,/ }; do du -s $A/\$app; done", "plex, My App"),
+  "a list with more than names in it" => array("APPS=(\n  \"Plex|plex\"   # 1) films\n  \"TV|sonarr\"\n)\nfor app in \"\${APPS[@]}\"; do IFS='|' read -r title folder <<< \"\$app\"; du -s $A/\$folder; done", "plex, sonarr"),
+  "a list filled one by one" => array("APPS[0]=plex\nAPPS[1]=sonarr\nfor app in \"\${APPS[@]}\"; do du -s $A/\$app; done", "plex, sonarr"),
+  "a list that gets the share in front" => array("APPS=(plex sonarr)\ndu -s \"\${APPS[@]/#/$A/}\"", "plex, sonarr"),
+  "a list that gets the share in front, its name in a variable" => array("SHARE=appdata\nAPPS=(plex sonarr)\ndu -s \"\${APPS[@]/#/\/mnt/user/\$SHARE/}\"", "plex, sonarr"),
+  "a list below the loop that reads it" => array("while read -r app; do du -s \"$A/\$app\"; done <<EOF\nplex\nMy App\nEOF", "plex, My App"),
+  "a list of 20,000 words" => array("APPS=\"" . implode("\n", range(1, 20000)) . "\nplex\"\nfor app in \$APPS; do du -s $A/\$app; done", "plex"),
+  "names handed on to another command" => array("echo plex | xargs -I{} du -s $A/{}", "plex"),
+  "names put into paths by printf" => array("printf \"$A/%s\\n\" plex | xargs du -s", "plex"),
+  "names given to a function" => array("backup() { du -s $A/\$1; }\nbackup plex\nbackup 'My App'\ndu -s $A/*", "plex, My App"),
+  "names given to a function, while the script's own argument has a default" => array("DAYS=\${1:-seven}\nbackup() { du -s $A/\$1; }\nbackup plex", "plex"),
+  "a variable for the share, then for names" => array("for dir in $A /mnt/user/isos; do du -s \$dir; done\nfor dir in plex sonarr; do du -s $A/\$dir; done", "plex, sonarr"),
+  "a name that a command makes" => array("TITLE=\"Plex \$2\"\ndu -s $A/`basename \"\$1\"`", "plex"),
+  "a list that grows" => array("APPS=plex\nAPPS+=\" sonarr\"\nfor app in \$APPS; do du -s $A/\$app; done", "plex, sonarr"),
+  "a ZFS dataset and its snapshots" => array("zfs snapshot cache/appdata/plex@\$(date +%F)\nFROM=\"cache/appdata\"\nsyncoid \"\$FROM/My App\" tank/old\nfor app in sab; do zfs destroy \$FROM/binhex-\$app@old; done", "plex, binhex-sab, My App"),
+  "a script in Python" => array("#!/usr/bin/env python3\nBASE = '$A'\nfor app in ['plex', 'sonarr']:\n    print(f'{BASE}/{app}/a')", "plex, sonarr"),
+  "a script in Python that joins its paths" => array("#!/usr/bin/env python3\nos.path.join('/mnt/user', 'appdata', 'plex')\nBASE = '$A'\nopen(BASE + '/sonarr/a')\nopen('{}/tautulli'.format(BASE))", "plex, sonarr, tautulli"),
+  "a script in PHP" => array("#!/usr/bin/php -q\n<?php\n\$base = '$A/';\ncopy(\$base.'plex/a', 'b');\nexec(\"du -s \$base/sonarr\");", "plex, sonarr"),
+  "a script in Python without the share in it" => array("#!/usr/bin/env python3\nprint('plex', '{$A}_old/plex')", ""),
+  "a report put together line by line" => array("PAGE=\"<table>\"\n" . str_repeat("PAGE=\"\$PAGE<tr><td>" . str_repeat("x", 100) . "</td></tr>\"\n", 3000) . "cp $A/plex/a b", "plex"),
+  "assignments without an end" => array(str_repeat("x=\"", 30000) . "\n" . str_repeat("x=", 30000) . "\ncp $A/plex/a b", "plex"),
+  "the whole share, with one app stopped" => array("#!/bin/bash\ndocker stop plex\necho \"+ plex is next\"\nappdata=$A\nrsync -a --include='*/' --include='*.db' --exclude='*' \"\${appdata}/\" /mnt/user/backup/appdata/\ntar czf a.tgz -C /mnt/user appdata\ntar -C $A -czf \"a-\$(date).tgz\" .\ntar -C $A -xzf \"\$1\"\ntar -C $A --exclude 'plex/logs' -cf a.tar . --zstd\ntar -xf a.tar -C $A 2>/dev/null\ndocker start plex", ""),
+  "each folder of the share in turn, with one app stopped" => array("docker stop plex\nfor dir in $A/*/ $A/[a-z0-9]*; do tar czf \"b/\${dir#$A/}.tgz\" \"\$dir\"; done\ndocker start plex", ""),
+  "the whole share" => array("ls $A\nls plex\nBASE=$A\ncp -a $A/. /mnt/user/backup\nzfs snapshot -r cache/appdata@old\ntar czf a.tgz -C $A . && tar czf b.tgz --directory=\$BASE ./\ntar -C $A -cf c.tar *\ncp -r $A \"\$BASE\" \$BASE/ /mnt/user/backup\nfor app in \$BASE/*; do du -s $A/* $A/*/logs; done", ""),
+  "a name only known as it runs" => array("read app\ndu -s $A/\$app \"$A/\$(id)\" $A/`id`\nls /mnt/user/films", ""),
+  "folders elsewhere" => array("cp /mnt/user/media/plex/a /mnt/disks/usb/appdata/sonarr\nls $A-old/tautulli {$A}left/a /mnt/user/my-appdata/plex\nDEST=/mnt/user/backup\nls \$DEST/appdata/plex nas:/volume1/appdata/plex", ""),
+);
+foreach ( array("\$1", "*", "?", "{a,b}", "%s", "[ab]") as $rest ) {
+  $shapes["in another folder, a name that goes on in $rest: any folder in that"] = array("ls $A/media/baz$rest/a", "media/bazarr, media/jackett, media/Ann's Films");
+  if ( $rest !== "[ab]" ) $shapes["in another folder, a name with a space that goes on in $rest: any folder in that"] = array("ls \"$A/media/Ann's Fi$rest/a\"", "media/bazarr, media/jackett, media/Ann's Films");
+}
+$named = function($text) use ($there) {
+  $paths = appdataCleanupNgNamedPaths($text, array_unique(array_map(function($folder) { return explode("/", $folder)[0]; }, $there)));
+  $inUse = appdataCleanupNgInUse(array(array("name" => "a script", "paths" => $paths)));
+  $share = appdataCleanupNgAppdataRoots()[0];
+  return implode(", ", array_filter($there, function($folder) use ($share, $inUse) { return appdataCleanupNgUsedBy(appdataCleanupNgPathViews("$share/$folder"), $inUse) !== null; }));
+};
+foreach ( $shapes as $shape => list($text, $expected) ) check("script: $shape", $named($text) === $expected, $named($text));
+// The share may be anywhere: some of these ways again, with SHARE, the folder ABOVE it and its NAME
+$shapes = array(
+  "through a pool" => "cp \"/mnt/fast/BELOW/plex/a\" b",
+  "in a variable" => "BASE=\"SHARE\"\ncp \"\$BASE/plex/a\" b",
+  "without quotes" => "cp ESCAPED/plex/a b",
+  "its name in a variable" => "DIR=\"NAME\"\nls \"ABOVE/\$DIR/plex/a\"",
+  "above it in a variable, and a loop" => "BASE=\"ABOVE/\"\nfor app in plex; do cp \"\$BASE/NAME/\$app/a\" b; done",
+  "after a cd to the folder above" => "cd \"ABOVE\"\ntar czf a.tgz \"NAME/plex\"",
+  "after a cd to it" => "cd \"ABOVE\" && cd \"NAME\"\ntar czf a.tgz plex",
+  "its dataset" => "zfs snapshot \"fast/BELOW/plex@old\"",
+);
+foreach ( array("/mnt/user/docker/appdata", "/mnt/disks/ssd/appdata", "/mnt/user/App Data", "/mnt/nvme-1/app.data") as $share ) {
+  dockerCfg($share);
+  foreach ( $shapes as $shape => $text ) {
+    $text = strtr($text, array("SHARE" => $share, "ESCAPED" => str_replace(" ", "\\ ", $share), "ABOVE" => dirname($share), "NAME" => basename($share), "BELOW" => explode("/", $share, 4)[3]));
+    check("script: $share $shape", $named($text) === "plex", $named($text) . " in " . $text);
+  }
+}
+dockerCfg($A);
 
 // Which folders are listed, and what each row sends back: path as shown => app, size and the paths of its box and links
 $rows = function() use ($scanAll) {

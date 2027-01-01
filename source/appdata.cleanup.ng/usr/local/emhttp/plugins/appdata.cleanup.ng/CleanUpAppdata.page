@@ -316,8 +316,8 @@ function captureDiagnostics() {
 }
 </script>
 <div class='acng-intro'><?tr("Lists appdata folders that look left over from apps you removed.")?> <?tr(appdataCleanupNgVmsUnknown()
-	? "The plugin checks Docker containers and Compose Manager stacks. It can't check your VMs (the VM service is off), other plugins, scripts, or stacks you took down in Portainer or Dockge."
-	: "The plugin checks Docker containers, Compose Manager stacks and VMs. It can't check other plugins, scripts, or stacks you took down in Portainer or Dockge.")?></div>
+	? "The plugin checks Docker containers, Compose Manager stacks, and the paths in User Scripts and Mover Tuning. It can't check your VMs (the VM service is off), other plugins, other scripts, or stacks you took down in Portainer or Dockge."
+	: "The plugin checks Docker containers, Compose Manager stacks, VMs, and the paths in User Scripts and Mover Tuning. It can't check other plugins, other scripts, or stacks you took down in Portainer or Dockge.")?></div>
 <div class='acng-detected'><?tr("Appdata location")?>: <code><?=appdataCleanupNgHtml($acngAppdataLoc)?></code></div>
 <div class='acng-notice'><span class='acng-warn'>&#9888;</span> <?tr("Keep a folder if you may install its app again: it holds that app's settings and data. Not sure? Click browse to look inside. Only a backup can bring a deleted folder back.")?></div>
 
