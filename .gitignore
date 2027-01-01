@@ -46,7 +46,6 @@ tmp/
 dist/
 .ops/
 CLAUDE.md
-AGENTS.md
 .claude/
 tests/
 .ca-reader/
