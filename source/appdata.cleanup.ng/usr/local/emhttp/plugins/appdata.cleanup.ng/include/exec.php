@@ -38,7 +38,7 @@ case 'getOrphanAppdata':
   $named = appdataCleanupNgTemplateFolders($all_files);
   $availableVolumes = appdataCleanupNgWithoutNested(appdataCleanupNgFree(appdataCleanupNgWithoutBorrowed($named),$inUse));
   # the other folders in the appdata share that nothing uses: listed only when asked for, as no template says what they are
-  $unknown = appdataCleanupNgFree(appdataCleanupNgTopFolders(),$inUse + $named);
+  $unknown = appdataCleanupNgFree(appdataCleanupNgTopFolders(appdataCleanupNgAppdataRoots()),$inUse + $named);
   $fsOrphans = getPost("fsscan","no") === "yes" ? $unknown : array();
 
   # log one line per scan so "nothing showed up" is diagnosable without UI noise

@@ -124,7 +124,7 @@ function appdataCleanupNgFolderUsers($containers,&$why = null) {
   if ( $vms === null ) return null;
   $stacks = appdataCleanupNgStacks($why);
   if ( $stacks === null ) return null;
-  $names = array_column(appdataCleanupNgTopFolders(),"Name");
+  $names = appdataCleanupNgFolderNames();
   $why = appdataCleanupNgSettingsRefusal("The User Scripts","which folders they use");
   $scripts = appdataCleanupNgUserScripts($names);
   if ( $scripts === null ) return null;

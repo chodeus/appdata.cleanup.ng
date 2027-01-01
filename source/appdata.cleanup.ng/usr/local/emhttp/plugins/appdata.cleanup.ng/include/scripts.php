@@ -130,6 +130,13 @@ function appdataCleanupNgNamedPaths($text,$names) {
   return $paths;
 }
 
+# the names of the folders right in the appdata share, on any pool or disk: one may be left out of the user shares
+function appdataCleanupNgFolderNames() {
+  $places = $roots = appdataCleanupNgAppdataRoots();
+  foreach ( $roots as $root ) $places = array_merge($places,appdataCleanupNgFolderCopies($root));
+  return array_column(appdataCleanupNgTopFolders($places),"Name");
+}
+
 # the appdata paths in an installed plugin's files, file => paths: those in its $folder on the flash, and one folder down, that end in $end;
 # null when they can't all be read. A plugin leaves them there when it is uninstalled
 function appdataCleanupNgPluginPaths($plugin,$folder,$end,$names) {

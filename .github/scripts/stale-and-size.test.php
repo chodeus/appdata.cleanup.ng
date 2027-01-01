@@ -318,6 +318,18 @@ foreach ( $users as $folder => $reason ) {
   $reply = post(array("action" => "deleteAppdata", "folders" => array("$A/$folder")), $media);
   check("delete: $folder is refused, saying what uses it", is_file("$A/$folder/live.db") && strpos($reply, $reason) !== false, $reply);
 }
+// A pool that is left out of the user shares: /mnt/user doesn't show its folders
+$apart = "/mnt/fast/appdata/apart";
+put("$apart/live.db", "x");
+put("$tpl/my-apart.xml", template("apart", cfg("Path", "/config", $apart)));
+$list = scan($media);
+check("scan: a folder that only a pool has is offered", in_array($apart, $list, true), json_encode($list));
+put("$scripts/list/script", "for app in apart; do du -s /mnt/fast/appdata/\$app; done\n");
+$list = scan($media);
+check("scan: it isn't when a User Script has its name in a list", ! in_array($apart, $list, true), json_encode($list));
+$reply = post(array("action" => "deleteAppdata", "folders" => array($apart)), $media);
+check("delete: and then it is refused", is_file("$apart/live.db") && strpos($reply, "The User Script list names this folder") !== false, $reply);
+unlink("$tpl/my-apart.xml"); wipe("$scripts/list"); wipe("/mnt/fast");
 // Something that decides "in use" can't be read: nothing is offered and nothing is deleted. Stale templates need only the containers
 $scanAll = array("action" => "getOrphanAppdata", "fsscan" => "yes", "stale" => "yes");
 $refuses = function($what, $page, $answer, $templates = true) use ($A, $scanAll) {
