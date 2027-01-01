@@ -62,8 +62,8 @@ case 'getOrphanAppdata':
          . "<span class='acng-path'>".appdataCleanupNgHtml($folder)."</span>"
          . "<span class='acng-size'>".appdataCleanupNgHtml($sizeLabel)."</span>"
          . "</label>"
-         . "<a href='#' class='acng-browse' data-path='".$path."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'>browse</a>"
-         . "<span class='acng-ignore' data-path='".$path."' onclick='ignoreThis(this)' title='Never offer this folder'>ignore</span>"
+         . "<a href='#' class='acng-browse' data-path='".$path."' aria-expanded='false' onclick='browseThis(this);return false;' title='Show what is in this folder'><i class='fa fa-fw fa-folder-o'></i>Browse</a>"
+         . "<a href='#' class='acng-ignore' data-path='".$path."' onclick='ignoreThis(this);return false;' title='Never offer this folder'><i class='fa fa-fw fa-eye-slash'></i>Ignore</a>"
          . "</div>";
   };
   $section = function($text) { return "<div class='acng-section'>&#9888; ".appdataCleanupNgHtml($text)."</div>"; };
@@ -87,7 +87,7 @@ case 'getOrphanAppdata':
     echo "<div class='acng-ignored'><div class='acng-sub'>Ignored (never offered):</div>";
     foreach ($ignored as $ip) {
       echo "<div class='acng-irow'><span class='acng-ipath'>".appdataCleanupNgHtml($ip)."</span>"
-         . "<span class='acng-unignore' data-path='".appdataCleanupNgUrlPath($ip)."' onclick='unignoreThis(this)'>offer again</span></div>";
+         . "<a href='#' class='acng-unignore' data-path='".appdataCleanupNgUrlPath($ip)."' onclick='unignoreThis(this);return false;'><i class='fa fa-fw fa-undo'></i>Offer again</a></div>";
     }
     echo "</div>";
   }
