@@ -18,7 +18,7 @@ jobs:
       BRANCH: ${{ (github.base_ref || github.ref_name) == 'main' && 'main' || 'beta' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
@@ -73,7 +73,7 @@ jobs:
           exit $status
 
       - name: Checkout release scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: chodeus/chodeus-ops
           ref: 4d8f3ecd9b7803badffe354a689960c8866ce1fb # main
